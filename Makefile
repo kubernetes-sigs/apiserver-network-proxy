@@ -27,7 +27,7 @@ GO_TOOLCHAIN ?= golang
 GO_VERSION ?= 1.26.11
 GOTOOLCHAIN ?= go$(GO_VERSION)+auto
 export GOTOOLCHAIN
-BASEIMAGE ?= gcr.io/distroless/static-debian12:nonroot
+BASEIMAGE ?= gcr.io/distroless/static-debian13:nonroot
 
 ifeq ($(GOPATH),)
 export GOPATH := $(shell go env GOPATH)
