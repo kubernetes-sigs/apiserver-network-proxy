@@ -13,7 +13,7 @@ on:
 env:
   GO_TOOLCHAIN: "golang"
   # TODO: match BASEIMAGE with Makefile default (nonroot variant)
-  BASEIMAGE: "gcr.io/distroless/static-debian12"
+  BASEIMAGE: "gcr.io/distroless/static-debian13"
   KIND_CLUSTER_NAME: "kind"
   KIND_VERSION: "v0.29.0"
 
