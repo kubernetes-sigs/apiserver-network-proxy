@@ -1,3 +1,3 @@
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM gcr.io/distroless/static-debian13:nonroot
 COPY bin/webhook /webhook
 ENTRYPOINT ["/webhook"]
