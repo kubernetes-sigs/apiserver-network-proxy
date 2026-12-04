@@ -675,3 +675,45 @@ func (fakeServer) Connect(stream agent.AgentService_ConnectServer) error {
 }
 
 var _ agent.AgentServiceServer = fakeServer{}
+
+func TestConnect_Client_HeaderTimeout(t *testing.T) {
+	l, err := net.Listen("tcp", ":0")
+	if err != nil {
+		t.Fatal("failed to open port:", err)
+	}
+	defer l.Close()
+
+	gs := grpc.NewServer()
+	gs.RegisterService(&agent.AgentService_ServiceDesc, silentServer{})
+
+	var wg sync.WaitGroup
+	defer func() {
+		gs.Stop()
+		wg.Wait()
+	}()
+	wg.Go(func() {
+		gs.Serve(l)
+	})
+
+	cl := &Client{
+		address:        l.Addr().String(),
+		opts:           []grpc.DialOption{grpc.WithTransportCredentials(insecure.NewCredentials())},
+		stopCh:         make(chan struct{}),
+		connectTimeout: 100 * time.Millisecond,
+	}
+	_, err = cl.Connect()
+	if err == nil || !strings.Contains(err.Error(), "timed out") {
+		t.Fatal("expected header timeout error, got:", err)
+	}
+	if cl.conn != nil {
+		t.Fatal("expected nil conn after timeout")
+	}
+}
+
+// silentServer never sends stream headers.
+type silentServer struct{}
+
+func (silentServer) Connect(stream agent.AgentService_ConnectServer) error {
+	<-stream.Context().Done()
+	return nil
+}

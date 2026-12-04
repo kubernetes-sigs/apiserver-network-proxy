@@ -76,6 +76,10 @@ type ClientSet struct {
 	// periodically checks if its connections to the proxy server is ready.
 	probeInterval time.Duration
 
+	// connectTimeout bounds how long Connect waits for the proxy server
+	// headers. Zero means no limit.
+	connectTimeout time.Duration
+
 	dialOptions []grpc.DialOption
 
 	// serviceAccountTokenPath is the file path to our kubernetes service account token
@@ -192,6 +196,7 @@ type ClientSetConfig struct {
 	SyncInterval            time.Duration
 	ProbeInterval           time.Duration
 	SyncIntervalCap         time.Duration
+	ConnectTimeout          time.Duration
 	DialOptions             []grpc.DialOption
 	ServiceAccountTokenPath string
 	WarnOnChannelLimit      bool
@@ -210,6 +215,7 @@ func (cc *ClientSetConfig) NewAgentClientSet(drainCh, stopCh <-chan struct{}) *C
 		syncInterval:            cc.SyncInterval,
 		probeInterval:           cc.ProbeInterval,
 		syncIntervalCap:         cc.SyncIntervalCap,
+		connectTimeout:          cc.ConnectTimeout,
 		dialOptions:             cc.DialOptions,
 		serviceAccountTokenPath: cc.ServiceAccountTokenPath,
 		warnOnChannelLimit:      cc.WarnOnChannelLimit,
