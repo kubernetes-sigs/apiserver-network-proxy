@@ -193,6 +193,10 @@ func TestValidate(t *testing.T) {
 			value:    "",
 			expected: fmt.Errorf("ProxyStrategies cannot be empty"),
 		},
+		"CIDR with fallback": {
+			field: "ProxyStrategies",
+			value: "destHost,destCIDR,default",
+		},
 		"Invalid proxy strategies": {
 			field:    "ProxyStrategies",
 			value:    "invalid",
@@ -266,6 +270,10 @@ func TestValidate(t *testing.T) {
 			}
 			if tc.field == "CipherSuites" {
 				testServerOptions.Flags().Set("cipher-suites", tc.value.(string))
+			} else if tc.field == "ProxyStrategies" {
+				if err := testServerOptions.Flags().Set("proxy-strategies", tc.value.(string)); err != nil {
+					t.Fatal(err)
+				}
 			} else if tc.field != "" {
 				rv := reflect.ValueOf(testServerOptions)
 				rv = rv.Elem()

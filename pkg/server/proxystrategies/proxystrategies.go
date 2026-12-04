@@ -18,6 +18,8 @@ const (
 	// ProxyStrategyDefaultRoute will only forward traffic to agents that have explicity advertised
 	// they serve the default route through an agent identifier. Typically used in combination with destHost
 	ProxyStrategyDefaultRoute
+	// ProxyStrategyDestCIDR selects an agent advertising a CIDR that contains the destination IP.
+	ProxyStrategyDestCIDR
 )
 
 func (ps ProxyStrategy) String() string {
@@ -28,6 +30,8 @@ func (ps ProxyStrategy) String() string {
 		return "destHost"
 	case ProxyStrategyDefaultRoute:
 		return "defaultRoute"
+	case ProxyStrategyDestCIDR:
+		return "destCIDR"
 	}
 	panic(fmt.Sprintf("unhandled ProxyStrategy: %d", ps))
 }
@@ -40,6 +44,8 @@ func ParseProxyStrategy(s string) (ProxyStrategy, error) {
 		return ProxyStrategyDestHost, nil
 	case ProxyStrategyDefaultRoute.String():
 		return ProxyStrategyDefaultRoute, nil
+	case ProxyStrategyDestCIDR.String():
+		return ProxyStrategyDestCIDR, nil
 	default:
 		return 0, fmt.Errorf("unknown proxy strategy: %s", s)
 	}

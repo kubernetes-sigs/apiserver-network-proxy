@@ -140,6 +140,7 @@ type ProxyClientConnection struct {
 
 const (
 	destHostKey key = iota
+	destCIDRKey
 )
 
 func (c *ProxyClientConnection) send(pkt *client.Packet) error {
@@ -278,11 +279,18 @@ var _ client.ProxyServiceServer = &ProxyServer{}
 
 func genContext(proxyStrategies []proxystrategies.ProxyStrategy, reqHost string) context.Context {
 	ctx := context.Background()
-	for _, ps := range proxyStrategies {
-		switch ps {
+	for _, strategy := range proxyStrategies {
+		switch strategy {
 		case proxystrategies.ProxyStrategyDestHost:
-			addr := util.RemovePortFromHost(reqHost)
-			ctx = context.WithValue(ctx, destHostKey, addr)
+			ctx = context.WithValue(ctx, destHostKey, util.RemovePortFromHost(reqHost))
+		case proxystrategies.ProxyStrategyDestCIDR:
+			host := reqHost
+			if h, _, err := net.SplitHostPort(reqHost); err == nil {
+				host = h
+			} else if strings.HasPrefix(reqHost, "[") && strings.HasSuffix(reqHost, "]") {
+				host = reqHost[1 : len(reqHost)-1]
+			}
+			ctx = context.WithValue(ctx, destCIDRKey, host)
 		}
 	}
 	return ctx
@@ -670,6 +678,8 @@ func NewProxyServer(serverID string, proxyStrategies []proxystrategies.ProxyStra
 		switch ps {
 		case proxystrategies.ProxyStrategyDestHost:
 			bms = append(bms, NewDestHostBackendManager())
+		case proxystrategies.ProxyStrategyDestCIDR:
+			bms = append(bms, NewDestCIDRBackendManager())
 		case proxystrategies.ProxyStrategyDefault:
 			bms = append(bms, NewDefaultBackendManager())
 		case proxystrategies.ProxyStrategyDefaultRoute:

@@ -1165,6 +1165,28 @@ func TestAddRemoveBackends_DestHostStrategy(t *testing.T) {
 	}
 }
 
+func TestGenContextDestCIDR(t *testing.T) {
+	for _, strategies := range [][]proxystrategies.ProxyStrategy{
+		{proxystrategies.ProxyStrategyDestCIDR},
+		{proxystrategies.ProxyStrategyDestCIDR, proxystrategies.ProxyStrategyDestHost},
+		{proxystrategies.ProxyStrategyDestHost, proxystrategies.ProxyStrategyDestCIDR},
+	} {
+		for _, dest := range []string{"[2001:db8::443]:80", "[2001:db8::443]", "2001:db8::443"} {
+			ctx := genContext(strategies, dest)
+			got := ctx.Value(destCIDRKey)
+			if got != "2001:db8::443" {
+				t.Errorf("genContext(%v, %q): got CIDR host %v, want 2001:db8::443", strategies, dest, got)
+			}
+			if len(strategies) == 2 {
+				hostOnly := genContext([]proxystrategies.ProxyStrategy{proxystrategies.ProxyStrategyDestHost}, dest)
+				if got, want := ctx.Value(destHostKey), hostOnly.Value(destHostKey); got != want {
+					t.Errorf("genContext(%v, %q): got exact host %v, want %v", strategies, dest, got, want)
+				}
+			}
+		}
+	}
+}
+
 func TestAddRemoveBackends_DestHostSanitizeRequest(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
