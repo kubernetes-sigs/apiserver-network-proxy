@@ -22,6 +22,10 @@ func TestProxyStrategy(t *testing.T) {
 			input: ProxyStrategyDestHost,
 			want:  "destHost",
 		},
+		"destCIDR": {
+			input: ProxyStrategyDestCIDR,
+			want:  "destCIDR",
+		},
 		"defaultRoute": {
 			input: ProxyStrategyDefaultRoute,
 			want:  "defaultRoute",
@@ -67,6 +71,10 @@ func TestParseProxyStrategy(t *testing.T) {
 		"destHost": {
 			input: "destHost",
 			want:  ProxyStrategyDestHost,
+		},
+		"destCIDR": {
+			input: "destCIDR",
+			want:  ProxyStrategyDestCIDR,
 		},
 		"defaultRoute": {
 			input: "defaultRoute",
@@ -114,8 +122,8 @@ func TestParseProxyStrategies(t *testing.T) {
 			want:  []ProxyStrategy{ProxyStrategyDestHost, ProxyStrategyDefaultRoute, ProxyStrategyDefaultRoute, ProxyStrategyDefault},
 		},
 		"multiple": {
-			input: "destHost,defaultRoute,default",
-			want:  []ProxyStrategy{ProxyStrategyDestHost, ProxyStrategyDefaultRoute, ProxyStrategyDefault},
+			input: "destHost,destCIDR,defaultRoute,default",
+			want:  []ProxyStrategy{ProxyStrategyDestHost, ProxyStrategyDestCIDR, ProxyStrategyDefaultRoute, ProxyStrategyDefault},
 		},
 	} {
 		t.Run(desc, func(t *testing.T) {

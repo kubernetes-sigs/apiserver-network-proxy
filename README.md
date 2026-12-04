@@ -94,6 +94,22 @@ make build
 make docker-build
 ```
 
+## Routing by destination CIDR
+
+On each agent, advertise the networks it can reach with `--agent-identifiers`.
+Repeat the `cidr` key for multiple prefixes and quote the flag so the shell preserves `&`:
+
+```sh
+--agent-identifiers='cidr=10.42.0.0/16&cidr=2001:db8:42::/48'
+```
+
+On the server, set `--proxy-strategies=destHost,destCIDR,defaultRoute` to try an
+exact host match first, then an advertised network containing the destination IP,
+then an agent advertising `default-route=true`. `destCIDR` uses the longest
+matching prefix for IPv4 and IPv6 literals and does not resolve DNS names.
+If no strategy finds an agent, the dial fails. The first strategy also determines
+server readiness. The server uses `default` unless you configure `--proxy-strategies`.
+
 ## Examples
 
 The current examples run two actual services as well as a sample client on one end and a sample destination for

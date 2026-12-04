@@ -24,6 +24,7 @@ import (
 	"math/rand"
 	"net"
 	runpprof "runtime/pprof"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -278,12 +279,17 @@ var _ client.ProxyServiceServer = &ProxyServer{}
 
 func genContext(proxyStrategies []proxystrategies.ProxyStrategy, reqHost string) context.Context {
 	ctx := context.Background()
-	for _, ps := range proxyStrategies {
-		switch ps {
-		case proxystrategies.ProxyStrategyDestHost:
-			addr := util.RemovePortFromHost(reqHost)
-			ctx = context.WithValue(ctx, destHostKey, addr)
+	if slices.Contains(proxyStrategies, proxystrategies.ProxyStrategyDestCIDR) {
+		host := reqHost
+		if h, _, err := net.SplitHostPort(reqHost); err == nil {
+			host = h
+		} else if strings.HasPrefix(reqHost, "[") && strings.HasSuffix(reqHost, "]") {
+			host = reqHost[1 : len(reqHost)-1]
 		}
+		return context.WithValue(ctx, destHostKey, host)
+	}
+	if slices.Contains(proxyStrategies, proxystrategies.ProxyStrategyDestHost) {
+		return context.WithValue(ctx, destHostKey, util.RemovePortFromHost(reqHost))
 	}
 	return ctx
 }
@@ -670,6 +676,8 @@ func NewProxyServer(serverID string, proxyStrategies []proxystrategies.ProxyStra
 		switch ps {
 		case proxystrategies.ProxyStrategyDestHost:
 			bms = append(bms, NewDestHostBackendManager())
+		case proxystrategies.ProxyStrategyDestCIDR:
+			bms = append(bms, NewDestCIDRBackendManager())
 		case proxystrategies.ProxyStrategyDefault:
 			bms = append(bms, NewDefaultBackendManager())
 		case proxystrategies.ProxyStrategyDefaultRoute:
