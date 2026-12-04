@@ -37,6 +37,8 @@ func TestDestCIDRRouting(t *testing.T) {
 		name, strategies, cidr, host, wantAgent string
 	}{
 		{"matching IP", "destCIDR,defaultRoute", "127.0.0.0/8", "127.0.0.1", "cidr"},
+		{"mapped IP", "destCIDR,defaultRoute", "127.0.0.0/8", "::ffff:127.0.0.1", "cidr"},
+		{"mapped prefix", "destCIDR,defaultRoute", "::ffff:127.0.0.0/104", "127.0.0.1", "cidr"},
 		{"unmatched IP", "destCIDR,defaultRoute", "192.0.2.0/24", "127.0.0.1", "fallback"},
 		{"hostname", "destCIDR,defaultRoute", "127.0.0.0/8", "localhost", "fallback"},
 		{"CIDR disabled", "destHost,defaultRoute", "127.0.0.0/8", "127.0.0.1", "fallback"},

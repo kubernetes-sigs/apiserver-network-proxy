@@ -52,6 +52,9 @@ func TestDestCIDRLongestPrefix(t *testing.T) {
 		want *Backend
 	}{
 		{"10.20.30.40:443", exact},
+		{"[::ffff:10.20.30.40]:443", exact},
+		{"::ffff:10.20.30.128", subnet},
+		{"[::ffff:10.20.30.127]:443", fallback},
 		{"10.20.30.128", subnet},
 		{"10.20.30.127", fallback},
 		{"[2001:db8:0:1::a]:80", exact},
@@ -69,10 +72,43 @@ func TestDestCIDRLongestPrefix(t *testing.T) {
 	m.RemoveBackend(fallback)
 	assertCIDRRoute(t, m, "10.20.30.127", nil)
 	assertCIDRRoute(t, m, "2001:db8:0:2::1", nil)
-	assertCIDRRoute(t, m, "::ffff:10.20.30.40", nil)
+	assertCIDRRoute(t, m, "::ffff:10.20.30.40", exact)
+	assertCIDRRoute(t, m, "::ffff:10.20.30.127", nil)
+	m.AddBackend(&Backend{idents: header.Identifiers{CIDR: []string{"::/0"}}})
+	assertCIDRRoute(t, m, "::ffff:10.20.30.40", exact)
+	assertCIDRRoute(t, m, "::ffff:10.20.30.127", nil)
 	var notFound *ErrNotFound
 	if _, err := m.Backend(context.Background()); !errors.As(err, &notFound) {
 		t.Fatalf("Backend without destination: got %v, want ErrNotFound", err)
+	}
+}
+
+func TestDestCIDRMappedPrefixes(t *testing.T) {
+	for _, tc := range []struct {
+		prefix string
+		match  string
+		miss   string
+		mapped bool
+	}{
+		{"::ffff:10.42.1.9/120", "10.42.1.2", "10.42.2.2", true},
+		{"::ffff:10.42.1.2/128", "10.42.1.2", "10.42.1.3", true},
+		{"::ffff:0.0.0.0/96", "192.0.2.1", "2001:db8::1", true},
+		{"::ffff:10.42.1.9/95", "::fffe:1:2", "10.42.1.2", false},
+	} {
+		t.Run(tc.prefix, func(t *testing.T) {
+			m := NewDestCIDRBackendManager()
+			advertised := &Backend{idents: header.Identifiers{CIDR: []string{tc.prefix}}}
+			m.AddBackend(advertised)
+			assertCIDRRoute(t, m, tc.match, advertised)
+			var mappedWant *Backend
+			if tc.mapped {
+				mappedWant = advertised
+			}
+			assertCIDRRoute(t, m, "[::ffff:10.42.1.2]:443", mappedWant)
+			assertCIDRRoute(t, m, tc.miss, nil)
+			m.RemoveBackend(advertised)
+			assertCIDRRoute(t, m, tc.match, nil)
+		})
 	}
 }
 
@@ -86,14 +122,14 @@ func TestDestCIDRRegistrations(t *testing.T) {
 			t.Fatalf("NumBackends() = %d, want %d", got, want)
 		}
 		if ready, msg := m.Ready(); ready != (want > 0) || (msg == "") != ready {
-			t.Fatalf("Ready() = %t, %q with %d prefixes", ready, msg, want)
+			t.Fatalf("Ready() = %t, %q with %d backends", ready, msg, want)
 		}
 		assertTotalReadyBackendsMetric(t, map[string]int{"destCIDR": want})
 		assertReadyBackendsMetric(t, want)
 	}
 
 	first := &Backend{id: "agent", idents: header.Identifiers{
-		CIDR: []string{"bad", "10.0.0.9/24", "10.0.0.0/24", "2001:db8::123/64"},
+		CIDR: []string{"bad", "10.0.0.9/24", "10.0.0.0/24", "::ffff:10.0.0.1/120", "2001:db8::123/64"},
 	}}
 	second := &Backend{id: "agent", idents: header.Identifiers{CIDR: []string{"10.0.0.2/24"}}}
 	checkCount(0)
@@ -102,11 +138,13 @@ func TestDestCIDRRegistrations(t *testing.T) {
 	checkCount(0)
 	m.AddBackend(first)
 	m.AddBackend(first)
+	checkCount(1)
 	m.AddBackend(second)
 	m.removeBackend("10.0.0.0/24", header.Host, first)
 	checkCount(2)
 	assertCIDRRoute(t, m, "10.0.0.7", first)
 	m.RemoveBackend(first)
+	checkCount(1)
 	m.RemoveBackend(first)
 	checkCount(1)
 	assertCIDRRoute(t, m, "10.0.0.7", second)
@@ -114,6 +152,18 @@ func TestDestCIDRRegistrations(t *testing.T) {
 	m.RemoveBackend(second)
 	checkCount(0)
 	assertCIDRRoute(t, m, "10.0.0.7", nil)
+
+	m.AddBackend(first)
+	m.AddBackend(second)
+	checkCount(2)
+	m.RemoveBackend(second)
+	checkCount(1)
+	assertCIDRRoute(t, m, "10.0.0.7", first)
+	m.removeBackend("10.0.0.0/24", header.CIDR, first)
+	checkCount(1)
+	assertCIDRRoute(t, m, "2001:db8::1", first)
+	m.RemoveBackend(first)
+	checkCount(0)
 }
 
 func TestDestCIDRDraining(t *testing.T) {

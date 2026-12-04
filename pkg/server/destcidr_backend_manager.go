@@ -32,19 +32,31 @@ import (
 type DestCIDRBackendManager struct {
 	mu       sync.RWMutex
 	backends map[netip.Prefix][]*Backend
+	// prefixCounts tracks distinct registered prefixes per connection.
+	prefixCounts map[*Backend]int
 }
 
 var _ BackendManager = (*DestCIDRBackendManager)(nil)
 
 func NewDestCIDRBackendManager() *DestCIDRBackendManager {
-	m := &DestCIDRBackendManager{backends: make(map[netip.Prefix][]*Backend)}
+	m := &DestCIDRBackendManager{
+		backends:     make(map[netip.Prefix][]*Backend),
+		prefixCounts: make(map[*Backend]int),
+	}
 	m.updateMetrics()
 	return m
 }
 
 func (m *DestCIDRBackendManager) updateMetrics() {
-	metrics.Metrics.SetBackendCountDeprecated(len(m.backends))
-	metrics.Metrics.SetTotalBackendCount(proxystrategies.ProxyStrategyDestCIDR, len(m.backends))
+	metrics.Metrics.SetBackendCountDeprecated(len(m.prefixCounts))
+	metrics.Metrics.SetTotalBackendCount(proxystrategies.ProxyStrategyDestCIDR, len(m.prefixCounts))
+}
+
+func normalizeCIDRPrefix(prefix netip.Prefix) netip.Prefix {
+	if prefix.Addr().Is4In6() && prefix.Bits() >= 96 {
+		prefix = netip.PrefixFrom(prefix.Addr().Unmap(), prefix.Bits()-96)
+	}
+	return prefix.Masked()
 }
 
 func (m *DestCIDRBackendManager) AddBackend(backend *Backend) {
@@ -63,13 +75,14 @@ func (m *DestCIDRBackendManager) addBackend(identifier string, idType header.Ide
 		klog.Warningf("Ignoring invalid CIDR %q from agent %q: %v", identifier, backend.GetAgentID(), err)
 		return
 	}
-	prefix = prefix.Masked()
+	prefix = normalizeCIDRPrefix(prefix)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	backends := m.backends[prefix]
 	if !slices.Contains(backends, backend) {
 		m.backends[prefix] = append(backends, backend)
-		if len(backends) == 0 {
+		m.prefixCounts[backend]++
+		if m.prefixCounts[backend] == 1 {
 			m.updateMetrics()
 		}
 	}
@@ -90,7 +103,7 @@ func (m *DestCIDRBackendManager) removeBackend(identifier string, idType header.
 	if err != nil {
 		return // Skipped during registration.
 	}
-	prefix = prefix.Masked()
+	prefix = normalizeCIDRPrefix(prefix)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	backends := m.backends[prefix]
@@ -100,10 +113,14 @@ func (m *DestCIDRBackendManager) removeBackend(identifier string, idType header.
 	}
 	if len(backends) == 1 {
 		delete(m.backends, prefix)
-		m.updateMetrics()
-		return
+	} else {
+		m.backends[prefix] = slices.Delete(backends, i, i+1)
 	}
-	m.backends[prefix] = slices.Delete(backends, i, i+1)
+	m.prefixCounts[backend]--
+	if m.prefixCounts[backend] == 0 {
+		delete(m.prefixCounts, backend)
+		m.updateMetrics()
+	}
 }
 
 func (m *DestCIDRBackendManager) Backend(ctx context.Context) (*Backend, error) {
@@ -112,6 +129,7 @@ func (m *DestCIDRBackendManager) Backend(ctx context.Context) (*Backend, error) 
 	if err != nil {
 		return nil, &ErrNotFound{}
 	}
+	addr = addr.Unmap()
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	// Probe the destination's ancestors instead of walking all advertised prefixes.
@@ -133,7 +151,7 @@ func (m *DestCIDRBackendManager) Backend(ctx context.Context) (*Backend, error) 
 func (m *DestCIDRBackendManager) NumBackends() int {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	return len(m.backends)
+	return len(m.prefixCounts)
 }
 
 func (m *DestCIDRBackendManager) Ready() (bool, string) {

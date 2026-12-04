@@ -107,6 +107,11 @@ On the server, set `--proxy-strategies=destHost,destCIDR,defaultRoute` to try an
 exact host match first, then an advertised network containing the destination IP,
 then an agent advertising `default-route=true`. `destCIDR` uses the longest
 matching prefix for IPv4 and IPv6 literals and does not resolve DNS names.
+IPv4-mapped IPv6 destinations use IPv4 routes. Mapped prefix advertisements
+of `/96` or longer are converted to IPv4 prefixes by subtracting 96 from the
+prefix length. Shorter prefixes remain IPv6 routes.
+The `ready_backends{strategy="destCIDR"}` metric counts connected agents
+advertising valid prefixes, counting each connection once.
 If no strategy finds an agent, the dial fails. The first strategy also determines
 server readiness. The server uses `default` unless you configure `--proxy-strategies`.
 
