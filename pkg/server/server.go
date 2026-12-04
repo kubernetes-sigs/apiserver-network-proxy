@@ -24,7 +24,6 @@ import (
 	"math/rand"
 	"net"
 	runpprof "runtime/pprof"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -141,6 +140,7 @@ type ProxyClientConnection struct {
 
 const (
 	destHostKey key = iota
+	destCIDRKey
 )
 
 func (c *ProxyClientConnection) send(pkt *client.Packet) error {
@@ -279,17 +279,19 @@ var _ client.ProxyServiceServer = &ProxyServer{}
 
 func genContext(proxyStrategies []proxystrategies.ProxyStrategy, reqHost string) context.Context {
 	ctx := context.Background()
-	if slices.Contains(proxyStrategies, proxystrategies.ProxyStrategyDestCIDR) {
-		host := reqHost
-		if h, _, err := net.SplitHostPort(reqHost); err == nil {
-			host = h
-		} else if strings.HasPrefix(reqHost, "[") && strings.HasSuffix(reqHost, "]") {
-			host = reqHost[1 : len(reqHost)-1]
+	for _, strategy := range proxyStrategies {
+		switch strategy {
+		case proxystrategies.ProxyStrategyDestHost:
+			ctx = context.WithValue(ctx, destHostKey, util.RemovePortFromHost(reqHost))
+		case proxystrategies.ProxyStrategyDestCIDR:
+			host := reqHost
+			if h, _, err := net.SplitHostPort(reqHost); err == nil {
+				host = h
+			} else if strings.HasPrefix(reqHost, "[") && strings.HasSuffix(reqHost, "]") {
+				host = reqHost[1 : len(reqHost)-1]
+			}
+			ctx = context.WithValue(ctx, destCIDRKey, host)
 		}
-		return context.WithValue(ctx, destHostKey, host)
-	}
-	if slices.Contains(proxyStrategies, proxystrategies.ProxyStrategyDestHost) {
-		return context.WithValue(ctx, destHostKey, util.RemovePortFromHost(reqHost))
 	}
 	return ctx
 }

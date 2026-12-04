@@ -124,7 +124,7 @@ func (m *DestCIDRBackendManager) removeBackend(identifier string, idType header.
 }
 
 func (m *DestCIDRBackendManager) Backend(ctx context.Context) (*Backend, error) {
-	host, _ := ctx.Value(destHostKey).(string)
+	host, _ := ctx.Value(destCIDRKey).(string)
 	addr, err := netip.ParseAddr(host)
 	if err != nil {
 		return nil, &ErrNotFound{}

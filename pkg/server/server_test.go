@@ -1172,9 +1172,16 @@ func TestGenContextDestCIDR(t *testing.T) {
 		{proxystrategies.ProxyStrategyDestHost, proxystrategies.ProxyStrategyDestCIDR},
 	} {
 		for _, dest := range []string{"[2001:db8::443]:80", "[2001:db8::443]", "2001:db8::443"} {
-			got := genContext(strategies, dest).Value(destHostKey)
+			ctx := genContext(strategies, dest)
+			got := ctx.Value(destCIDRKey)
 			if got != "2001:db8::443" {
-				t.Errorf("genContext(%v, %q): got host %q, want 2001:db8::443", strategies, dest, got)
+				t.Errorf("genContext(%v, %q): got CIDR host %v, want 2001:db8::443", strategies, dest, got)
+			}
+			if len(strategies) == 2 {
+				hostOnly := genContext([]proxystrategies.ProxyStrategy{proxystrategies.ProxyStrategyDestHost}, dest)
+				if got, want := ctx.Value(destHostKey), hostOnly.Value(destHostKey); got != want {
+					t.Errorf("genContext(%v, %q): got exact host %v, want %v", strategies, dest, got, want)
+				}
 			}
 		}
 	}
