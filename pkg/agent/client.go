@@ -746,10 +746,11 @@ func (a *Client) dataChannelToRemote(connID int64, eConn *endpointConn) {
 
 	for d := range eConn.dataCh {
 		pos := 0
+		start := time.Now()
 		for {
 			n, err := eConn.conn.Write(d[pos:])
 			if err == nil {
-				klog.V(4).InfoS("write to remote", "connectionID", connID, "lastData", n, "dataSize", len(d))
+				klog.V(4).InfoS("write to remote", "connectionID", connID, "lastData", n, "dataSize", len(d), "writeDuration", time.Since(start))
 				break
 			} else if n > 0 {
 				// https://golang.org/pkg/io/#Writer specifies return non nil error if n < len(d)
