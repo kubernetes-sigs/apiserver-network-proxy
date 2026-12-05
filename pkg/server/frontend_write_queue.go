@@ -46,15 +46,13 @@ type frontendWriteQueueMetrics struct {
 // common Frontend.Send path. When writeCh fills, it blocks without dropping
 // packets or disconnecting a slow client, until there is room or closed is
 // closed. This delays, rather than eliminates, head-of-line blocking of the
-// shared agent receive loop. A nil abort never fires; otherwise the packet is
-// dropped with errBackendGone once abort is closed. logKV identifies the
-// frontend in logs.
+// shared agent receive loop. A nil abort never fires; otherwise, once abort is
+// closed, the packet is still queued if there is room, and dropped with
+// errBackendGone if not. logKV identifies the frontend in logs.
 func enqueueFrontendWrite(writeCh chan<- *client.Packet, closed, abort <-chan struct{}, state *frontendWriteQueueMetrics, pkt *client.Packet, logKV ...any) error {
 	select {
 	case <-closed:
 		return net.ErrClosed
-	case <-abort:
-		return errBackendGone
 	default:
 	}
 
@@ -64,6 +62,10 @@ func enqueueFrontendWrite(writeCh chan<- *client.Packet, closed, abort <-chan st
 		return nil
 	case <-closed:
 		return net.ErrClosed
+	default:
+	}
+
+	select {
 	case <-abort:
 		return errBackendGone
 	default:

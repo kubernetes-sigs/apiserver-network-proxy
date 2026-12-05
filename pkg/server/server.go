@@ -176,6 +176,32 @@ func (c *ProxyClientConnection) sendOnBackendClose(pkt *client.Packet) error {
 	return c.frontend.sendOnBackendClose(pkt)
 }
 
+// sendDialAnswer sends the agent's answer to a dial. The dial is no longer
+// pending, so if the agent goes away before the answer is queued, the cleanup
+// in serveRecvBackend does not cover it. The answer is then sent the way that
+// cleanup sends one, so the frontend still learns how its dial ended.
+func (c *ProxyClientConnection) sendDialAnswer(pkt *client.Packet, backend *Backend) error {
+	err := c.sendFromBackend(pkt, backend)
+	if errors.Is(err, errBackendGone) {
+		return c.sendOnBackendClose(pkt)
+	}
+	return err
+}
+
+// backendClosedDialResponse is the failed DIAL_RSP sent for a dial that the
+// agent can no longer answer because its connection went away.
+func backendClosedDialResponse(dialID int64) *client.Packet {
+	return &client.Packet{
+		Type: client.PacketType_DIAL_RSP,
+		Payload: &client.Packet_DialResponse{
+			DialResponse: &client.DialResponse{
+				Random: dialID,
+				Error:  errBackendClosedWhileDialing.Error(),
+			},
+		},
+	}
+}
+
 func NewPendingDialManager() *PendingDialManager {
 	return &PendingDialManager{
 		pendingDial: make(map[int64]*ProxyClientConnection),
@@ -1195,16 +1221,7 @@ func (s *ProxyServer) serveRecvBackend(backend *Backend, agentID string, recvCh 
 			klog.V(2).InfoS("Agent connection closed, failing pending dial",
 				"agentID", agentID, "dialID", frontend.dialID, "dialAddress", frontend.dialAddress)
 			metrics.Metrics.ObserveDialFailure(metrics.DialFailureBackendClose)
-			pkt := &client.Packet{
-				Type: client.PacketType_DIAL_RSP,
-				Payload: &client.Packet_DialResponse{
-					DialResponse: &client.DialResponse{
-						Random: frontend.dialID,
-						Error:  errBackendClosedWhileDialing.Error(),
-					},
-				},
-			}
-			if err := frontend.sendOnBackendClose(pkt); err != nil {
+			if err := frontend.sendOnBackendClose(backendClosedDialResponse(frontend.dialID)); err != nil {
 				klog.V(2).ErrorS(err, "DIAL_RSP for closed agent connection failed",
 					"agentID", agentID, "dialID", frontend.dialID)
 			}
@@ -1259,7 +1276,7 @@ func (s *ProxyServer) serveRecvBackend(backend *Backend, agentID string, recvCh 
 					// failure on to the frontend.
 					klog.ErrorS(errors.New(resp.Error), "DIAL_RSP contains failure", "dialID", resp.Random, "agentID", agentID)
 					metrics.Metrics.ObserveDialFailure(metrics.DialFailureErrorResponse)
-					if err := frontend.sendFromBackend(pkt, backend); err != nil {
+					if err := frontend.sendDialAnswer(pkt, backend); err != nil {
 						klog.ErrorS(err, "DIAL_RSP send to frontend stream failure",
 							"dialID", resp.Random, "agentID", agentID, "connectionID", resp.ConnectID)
 					}
@@ -1279,6 +1296,12 @@ func (s *ProxyServer) serveRecvBackend(backend *Backend, agentID string, recvCh 
 					klog.ErrorS(err, "DIAL_RSP send to frontend stream failure",
 						"dialID", resp.Random, "agentID", agentID, "connectionID", resp.ConnectID)
 					metrics.Metrics.ObserveDialFailure(metrics.DialFailureSendResponse)
+					if errors.Is(err, errBackendGone) {
+						if err := frontend.sendOnBackendClose(backendClosedDialResponse(resp.Random)); err != nil {
+							klog.V(2).ErrorS(err, "DIAL_RSP for closed agent connection failed",
+								"agentID", agentID, "dialID", resp.Random)
+						}
+					}
 					// If we never finish setting up the tunnel for ConnectID, then the connection is dead.
 					// Currently, the agent will no resend DIAL_RSP, so connection is dead.
 					// We already attempted to tell the frontend that. We should ensure we tell the backend.
@@ -1309,7 +1332,7 @@ func (s *ProxyServer) serveRecvBackend(backend *Backend, agentID string, recvCh 
 			if frontend == nil {
 				klog.V(2).InfoS("DIAL_CLS not recognized; dropped", "dialID", resp.Random, "agentID", agentID)
 			} else {
-				if err := frontend.sendFromBackend(pkt, backend); err != nil {
+				if err := frontend.sendDialAnswer(pkt, backend); err != nil {
 					klog.ErrorS(err, "DIAL_CLS send to client stream error", "agentID", agentID, "dialID", resp.Random)
 				} else {
 					klog.V(5).InfoS("DIAL_CLS sent to frontend", "dialID", resp.Random)

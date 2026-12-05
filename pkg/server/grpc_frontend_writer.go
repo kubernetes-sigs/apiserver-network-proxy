@@ -107,6 +107,10 @@ func (g *grpcFrontendStream) sendOnBackendClose(pkt *client.Packet) error {
 	default:
 	}
 
+	// This goroutine does not hold Frontend.sendLock, so a later Send on the
+	// stream can be queued ahead of pkt. That is fine: ordering only matters
+	// within a connection, and nothing follows a DIAL_RSP failure or a
+	// CLOSE_RSP there.
 	go func() {
 		if err := g.enqueue(pkt, nil); err != nil {
 			klog.V(2).InfoS("Frontend ended before a packet sent on agent disconnect was queued", "packetType", pkt.Type, "err", err)
