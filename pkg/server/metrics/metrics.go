@@ -51,6 +51,8 @@ var (
 type ServerMetrics struct {
 	endpointLatencies    *prometheus.HistogramVec
 	frontendLatencies    *prometheus.HistogramVec
+	backendSendLockWait  *prometheus.HistogramVec
+	backendSendLatencies *prometheus.HistogramVec
 	connectionDuration   *prometheus.HistogramVec
 	backendConnDuration  *prometheus.HistogramVec
 	grpcConnections      *prometheus.GaugeVec
@@ -91,6 +93,26 @@ func newServerMetrics() *ServerMetrics {
 			Subsystem: Subsystem,
 			Name:      "frontend_write_duration_seconds",
 			Help:      "Frontend Send duration in seconds; when HTTP-CONNECT buffering is enabled, established traffic measures queue admission, not the asynchronous socket write.",
+			Buckets:   latencyBuckets,
+		},
+		[]string{},
+	)
+	backendSendLockWait := prometheus.NewHistogramVec(
+		prometheus.HistogramOpts{
+			Namespace: Namespace,
+			Subsystem: Subsystem,
+			Name:      "backend_send_lock_wait_duration_seconds",
+			Help:      "Time in seconds a packet waited for the send lock of an agent connection.",
+			Buckets:   latencyBuckets,
+		},
+		[]string{},
+	)
+	backendSendLatencies := prometheus.NewHistogramVec(
+		prometheus.HistogramOpts{
+			Namespace: Namespace,
+			Subsystem: Subsystem,
+			Name:      "backend_send_duration_seconds",
+			Help:      "Backend Send duration in seconds, excluding the wait for the send lock.",
 			Buckets:   latencyBuckets,
 		},
 		[]string{},
@@ -267,6 +289,8 @@ func newServerMetrics() *ServerMetrics {
 	streamErrors := commonmetrics.MakeStreamErrorsTotalMetric(Namespace, Subsystem)
 	prometheus.MustRegister(endpointLatencies)
 	prometheus.MustRegister(frontendLatencies)
+	prometheus.MustRegister(backendSendLockWait)
+	prometheus.MustRegister(backendSendLatencies)
 	prometheus.MustRegister(connectionDuration)
 	prometheus.MustRegister(backendConnDuration)
 	prometheus.MustRegister(grpcConnections)
@@ -290,6 +314,8 @@ func newServerMetrics() *ServerMetrics {
 	return &ServerMetrics{
 		endpointLatencies:    endpointLatencies,
 		frontendLatencies:    frontendLatencies,
+		backendSendLockWait:  backendSendLockWait,
+		backendSendLatencies: backendSendLatencies,
 		connectionDuration:   connectionDuration,
 		backendConnDuration:  backendConnDuration,
 		grpcConnections:      grpcConnections,
@@ -317,6 +343,8 @@ func newServerMetrics() *ServerMetrics {
 func (s *ServerMetrics) Reset() {
 	s.endpointLatencies.Reset()
 	s.frontendLatencies.Reset()
+	s.backendSendLockWait.Reset()
+	s.backendSendLatencies.Reset()
 	s.connectionDuration.Reset()
 	s.backendConnDuration.Reset()
 	s.grpcConnections.Reset()
@@ -358,6 +386,18 @@ func (s *ServerMetrics) ObserveBackendConnectionDuration(elapsed time.Duration) 
 // for queue space, not the socket write performed later by the frontend writer.
 func (s *ServerMetrics) ObserveFrontendWriteLatency(elapsed time.Duration) {
 	s.frontendLatencies.WithLabelValues().Observe(elapsed.Seconds())
+}
+
+// ObserveBackendSendLockWait records how long a packet waited for the send
+// lock of an agent connection.
+func (s *ServerMetrics) ObserveBackendSendLockWait(elapsed time.Duration) {
+	s.backendSendLockWait.WithLabelValues().Observe(elapsed.Seconds())
+}
+
+// ObserveBackendSendLatency records how long the backend Send call takes once
+// the send lock is held.
+func (s *ServerMetrics) ObserveBackendSendLatency(elapsed time.Duration) {
+	s.backendSendLatencies.WithLabelValues().Observe(elapsed.Seconds())
 }
 
 // ConnectionInc increments a new grpc client connection.
