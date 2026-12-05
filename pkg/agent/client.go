@@ -760,10 +760,11 @@ func (a *Client) dataChannelToRemote(connID int64, eConn *endpointConn) {
 
 	for d := range eConn.dataCh {
 		pos := 0
+		start := time.Now()
 		for {
 			n, err := eConn.conn.Write(d[pos:])
 			if err == nil {
-				klog.V(4).InfoS("write to remote", "connectionID", connID, "lastData", n, "dataSize", len(d))
+				klog.V(4).InfoS("write to remote", "connectionID", connID, "lastData", n, "dataSize", len(d), "writeDuration", time.Since(start))
 				break
 			} else if n > 0 {
 				// https://golang.org/pkg/io/#Writer specifies return non nil error if n < len(d)
@@ -773,9 +774,9 @@ func (a *Client) dataChannelToRemote(connID int64, eConn *endpointConn) {
 				// "use of closed network connection" errors are expected upon receiving CLOSE_REQ
 				// If connID doesn't exist in connManager, we assume the connection was meant to be closed.
 				if _, ok := a.connManager.Get(connID); !ok {
-					klog.V(5).InfoS("writing to a closed connection", "connectionID", connID, "err", err)
+					klog.V(5).InfoS("writing to a closed connection", "connectionID", connID, "err", err, "writeDuration", time.Since(start))
 				} else {
-					klog.ErrorS(err, "conn write failure", "connectionID", connID)
+					klog.ErrorS(err, "conn write failure", "connectionID", connID, "writeDuration", time.Since(start))
 				}
 				return
 			}
