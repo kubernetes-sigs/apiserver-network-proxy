@@ -1358,6 +1358,25 @@ func TestBackendConnectionDurationMetric(t *testing.T) {
 	assertHistogramSampleCount(t, "konnectivity_network_proxy_server_backend_connection_duration_seconds", 1)
 }
 
+func TestBackendSendDurationMetrics(t *testing.T) {
+	metrics.Metrics.Reset()
+	ctrl := gomock.NewController(t)
+	agentConn := prepareAgentConn(ctrl, nil)
+	backend, err := NewBackend(agentConn)
+	if err != nil {
+		t.Fatalf("NewBackend: %v", err)
+	}
+	pkt := dataPkt(1, []byte("hello"))
+	agentConn.EXPECT().Send(pkt).Return(nil)
+
+	if err := backend.Send(pkt); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+
+	assertHistogramSampleCount(t, "konnectivity_network_proxy_server_backend_send_lock_wait_duration_seconds", 1)
+	assertHistogramSampleCount(t, "konnectivity_network_proxy_server_backend_send_duration_seconds", 1)
+}
+
 func assertConnectionDurationCount(t *testing.T, want uint64) {
 	t.Helper()
 	assertHistogramSampleCount(t, "konnectivity_network_proxy_server_connection_duration_seconds", want)
