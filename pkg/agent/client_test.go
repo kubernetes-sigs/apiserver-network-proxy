@@ -29,6 +29,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	promtest "github.com/prometheus/client_golang/prometheus/testutil"
 	"go.uber.org/goleak"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -45,6 +47,7 @@ import (
 )
 
 func TestServeData_HTTP(t *testing.T) {
+	metrics.Metrics.Reset()
 	var err error
 	var stream agent.AgentService_ConnectClient
 	stopCh := make(chan struct{})
@@ -142,6 +145,87 @@ func TestServeData_HTTP(t *testing.T) {
 
 	// Verify internal state is consistent
 	waitForConnectionDeletion(t, testClient, connID)
+
+	assertHistogramSampleCount(t, "konnectivity_network_proxy_agent_server_send_lock_wait_duration_seconds", 3)
+	assertHistogramSampleCount(t, "konnectivity_network_proxy_agent_server_send_duration_seconds", 3)
+	assertHistogramSampleCount(t, "konnectivity_network_proxy_agent_data_channel_send_duration_seconds", 1)
+}
+
+// assertHistogramSampleCount is copied from pkg/server/server_test.go.
+func assertHistogramSampleCount(t *testing.T, name string, want uint64) {
+	t.Helper()
+	metricFamilies, err := prometheus.DefaultGatherer.Gather()
+	if err != nil {
+		t.Fatalf("failed to gather metrics: %v", err)
+	}
+	for _, metricFamily := range metricFamilies {
+		if metricFamily.GetName() != name {
+			continue
+		}
+		if got := metricFamily.GetMetric()[0].GetHistogram().GetSampleCount(); got != want {
+			t.Errorf("expected %d %s observations, got %d", want, name, got)
+		}
+		return
+	}
+	if want != 0 {
+		t.Errorf("%s metric not found", name)
+	}
+}
+
+func TestBlockedDataChannels(t *testing.T) {
+	e := &endpointConn{dataCh: make(chan []byte, 1)}
+	gauge := metrics.Metrics.BlockedDataChannels()
+
+	e.sendViaDataChannel(nil)
+	if got := promtest.ToFloat64(gauge); got != 0 {
+		t.Fatalf("expected 0 blocked after a send that did not block; got %v", got)
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		e.sendViaDataChannel(nil)
+	}()
+	waitForBlocked(t, gauge)
+
+	<-e.dataCh
+	<-done
+	if got := promtest.ToFloat64(gauge); got != 0 {
+		t.Errorf("expected 0 blocked after the send returned; got %v", got)
+	}
+}
+
+func TestBlockedSendChannels(t *testing.T) {
+	e := &endpointConn{sendCh: make(chan []byte, 1)}
+	gauge := metrics.Metrics.BlockedSendChannels()
+
+	e.sendViaSendChannel(nil, nil)
+	if got := promtest.ToFloat64(gauge); got != 0 {
+		t.Fatalf("expected 0 blocked after a send that did not block; got %v", got)
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		e.sendViaSendChannel(nil, nil)
+	}()
+	waitForBlocked(t, gauge)
+
+	<-e.sendCh
+	<-done
+	if got := promtest.ToFloat64(gauge); got != 0 {
+		t.Errorf("expected 0 blocked after the send returned; got %v", got)
+	}
+}
+
+func waitForBlocked(t *testing.T, gauge prometheus.Gauge) {
+	t.Helper()
+	err := wait.PollImmediate(time.Millisecond, 3*time.Second, func() (bool, error) {
+		return promtest.ToFloat64(gauge) == 1, nil
+	})
+	if err != nil {
+		t.Fatalf("expected 1 blocked on a full channel; got %v", promtest.ToFloat64(gauge))
+	}
 }
 
 func TestClose_Client(t *testing.T) {

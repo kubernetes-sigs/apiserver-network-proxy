@@ -85,7 +85,37 @@ func (e *endpointConn) sendViaDataChannel(msg []byte) {
 		klog.V(2).InfoS("Data channel on agent is full", "connectionID", e.connID)
 	}
 
+	select {
+	case e.dataCh <- msg:
+		return
+	default:
+	}
+
+	blocked := metrics.Metrics.BlockedDataChannels()
+	blocked.Inc()
+	defer blocked.Dec()
 	e.dataCh <- msg
+}
+
+// sendViaSendChannel returns false if stopCh closes before msg is sent.
+func (e *endpointConn) sendViaSendChannel(msg []byte, stopCh <-chan struct{}) bool {
+	select {
+	case e.sendCh <- msg:
+		return true
+	case <-stopCh:
+		return false
+	default:
+	}
+
+	blocked := metrics.Metrics.BlockedSendChannels()
+	blocked.Inc()
+	defer blocked.Dec()
+	select {
+	case e.sendCh <- msg:
+		return true
+	case <-stopCh:
+		return false
+	}
 }
 
 type connectionManager struct {
@@ -241,12 +271,16 @@ func (a *Client) Close() {
 }
 
 func (a *Client) Send(pkt *client.Packet) error {
+	lockStart := time.Now()
 	a.sendLock.Lock()
 	defer a.sendLock.Unlock()
+	metrics.Metrics.ObserveServerSendLockWait(time.Since(lockStart))
 
 	const segment = commonmetrics.SegmentFromAgent
 	metrics.Metrics.ObservePacket(segment, pkt.Type)
+	sendStart := time.Now()
 	err := a.stream.Send(pkt)
+	metrics.Metrics.ObserveServerSendLatency(time.Since(sendStart))
 	if err != nil && err != io.EOF {
 		metrics.Metrics.ObserveServerFailureDeprecated(metrics.DirectionToServer)
 		metrics.Metrics.ObserveStreamError(segment, err, pkt.Type)
@@ -528,7 +562,9 @@ func (a *Client) Serve() {
 
 			eConn, ok := a.connManager.Get(data.ConnectID)
 			if ok {
+				start := time.Now()
 				eConn.sendViaDataChannel(data.Data)
+				metrics.Metrics.ObserveDataChannelSendLatency(time.Since(start))
 			} else {
 				klog.V(2).InfoS("received DATA for unrecognized connection", "connectionID", data.ConnectID)
 				a.Send(&client.Packet{
@@ -627,9 +663,7 @@ func (a *Client) remoteToSendChannel(connID int64, eConn *endpointConn) {
 		if eConn.warnChLim && len(eConn.sendCh) >= cap(eConn.sendCh) {
 			klog.V(2).InfoS("Send channel on agent is full", "connectionID", eConn.connID)
 		}
-		select {
-		case eConn.sendCh <- data:
-		case <-a.stopCh:
+		if !eConn.sendViaSendChannel(data, a.stopCh) {
 			return
 		}
 	}
