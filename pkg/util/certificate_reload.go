@@ -68,8 +68,8 @@ type TLSReloadHooks struct {
 // GetReloadingServerTLSConfig validates the configured files and returns a
 // server TLS config whose identity and trust material are refreshed
 // asynchronously. Full handshakes present the latest serving certificate.
-func GetReloadingServerTLSConfig(ctx context.Context, caFile, certFile, keyFile string, nextProtos []string, cipherSuites []uint16, minVersion uint16, hooks TLSReloadHooks) (*tls.Config, error) {
-	reloader, err := newServerTLSConfigReloader(caFile, certFile, keyFile, nextProtos, cipherSuites, minVersion, hooks)
+func GetReloadingServerTLSConfig(ctx context.Context, caFile, certFile, keyFile string, nextProtos []string, cipherSuites []uint16, minVersion uint16, curvePreferences []tls.CurveID, hooks TLSReloadHooks) (*tls.Config, error) {
+	reloader, err := newServerTLSConfigReloader(caFile, certFile, keyFile, nextProtos, cipherSuites, minVersion, curvePreferences, hooks)
 	if err != nil {
 		return nil, err
 	}
@@ -78,13 +78,14 @@ func GetReloadingServerTLSConfig(ctx context.Context, caFile, certFile, keyFile 
 }
 
 type serverTLSConfigReloader struct {
-	material     *tlsMaterialReloader
-	nextProtos   []string
-	cipherSuites []uint16
-	minVersion   uint16
+	material         *tlsMaterialReloader
+	nextProtos       []string
+	cipherSuites     []uint16
+	minVersion       uint16
+	curvePreferences []tls.CurveID
 }
 
-func newServerTLSConfigReloader(caFile, certFile, keyFile string, nextProtos []string, cipherSuites []uint16, minVersion uint16, hooks TLSReloadHooks) (*serverTLSConfigReloader, error) {
+func newServerTLSConfigReloader(caFile, certFile, keyFile string, nextProtos []string, cipherSuites []uint16, minVersion uint16, curvePreferences []tls.CurveID, hooks TLSReloadHooks) (*serverTLSConfigReloader, error) {
 	if certFile == "" || keyFile == "" {
 		return nil, fmt.Errorf("server certificate and key files must be configured")
 	}
@@ -93,10 +94,11 @@ func newServerTLSConfigReloader(caFile, certFile, keyFile string, nextProtos []s
 		return nil, err
 	}
 	return &serverTLSConfigReloader{
-		material:     material,
-		nextProtos:   append([]string(nil), nextProtos...),
-		cipherSuites: append([]uint16(nil), cipherSuites...),
-		minVersion:   minVersion,
+		material:         material,
+		nextProtos:       append([]string(nil), nextProtos...),
+		cipherSuites:     append([]uint16(nil), cipherSuites...),
+		minVersion:       minVersion,
+		curvePreferences: append([]tls.CurveID(nil), curvePreferences...),
 	}, nil
 }
 
@@ -108,10 +110,11 @@ func (r *serverTLSConfigReloader) currentTLSConfig() *tls.Config {
 	// session ticket keys from the listener's config, so sessions still resume
 	// after a reload.
 	config := &tls.Config{ // #nosec G402 -- the caller supplies the minimum version.
-		Certificates: []tls.Certificate{*material.certificate},
-		NextProtos:   r.nextProtos,
-		MinVersion:   r.minVersion,
-		CipherSuites: r.cipherSuites,
+		Certificates:     []tls.Certificate{*material.certificate},
+		NextProtos:       r.nextProtos,
+		MinVersion:       r.minVersion,
+		CipherSuites:     r.cipherSuites,
+		CurvePreferences: r.curvePreferences,
 	}
 	if r.material.caFile != "" {
 		config.ClientAuth = tls.RequireAndVerifyClientCert

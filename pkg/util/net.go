@@ -81,3 +81,63 @@ func GetTLSVersion(versionName string) (uint16, error) {
 	}
 	return version, nil
 }
+
+// tlsCurves maps lowercase TLS named group (key exchange group) names to their
+// crypto/tls constant values. Unlike cipher suites, which can be enumerated via
+// tls.CipherSuites(), crypto/tls provides no API to enumerate the supported
+// groups, so this table is maintained by hand. Accepted names are the IANA
+// registered names from the "TLS Supported Groups" registry
+// (https://www.iana.org/assignments/tls-parameters/tls-parameters.xhtml#tls-parameters-8),
+// the names produced by tls.CurveID.String (e.g. "CurveP256"), and the short
+// "P256"-style aliases; matching is case-insensitive.
+var tlsCurves = map[string]tls.CurveID{
+	"x25519":             tls.X25519,
+	"p256":               tls.CurveP256,
+	"curvep256":          tls.CurveP256,
+	"secp256r1":          tls.CurveP256,
+	"p384":               tls.CurveP384,
+	"curvep384":          tls.CurveP384,
+	"secp384r1":          tls.CurveP384,
+	"p521":               tls.CurveP521,
+	"curvep521":          tls.CurveP521,
+	"secp521r1":          tls.CurveP521,
+	"x25519mlkem768":     tls.X25519MLKEM768,
+	"secp256r1mlkem768":  tls.SecP256r1MLKEM768,
+	"secp384r1mlkem1024": tls.SecP384r1MLKEM1024,
+}
+
+// GetTLSCurveID returns the tls.CurveID for the given group name, matched
+// case-insensitively against the table above.
+func GetTLSCurveID(curveName string) (tls.CurveID, bool) {
+	id, ok := tlsCurves[strings.ToLower(curveName)]
+	return id, ok
+}
+
+// GetTLSCurveIDs converts a list of TLS group names to tls.CurveID values for
+// use as tls.Config.CurvePreferences. Unrecognized names are returned
+// separately so callers can reject them.
+func GetTLSCurveIDs(curveNames []string) ([]tls.CurveID, []string) {
+	curves := make([]tls.CurveID, 0, len(curveNames))
+	unrecognized := make([]string, 0)
+	for _, name := range curveNames {
+		if id, ok := GetTLSCurveID(name); ok {
+			curves = append(curves, id)
+		} else {
+			unrecognized = append(unrecognized, name)
+		}
+	}
+	return curves, unrecognized
+}
+
+// tls13OnlyCurves lists the groups usable only with TLS 1.3: the
+// post-quantum hybrid key exchanges.
+var tls13OnlyCurves = map[tls.CurveID]bool{
+	tls.X25519MLKEM768:     true,
+	tls.SecP256r1MLKEM768:  true,
+	tls.SecP384r1MLKEM1024: true,
+}
+
+// IsTLS13OnlyCurve reports whether the group can only be used with TLS 1.3.
+func IsTLS13OnlyCurve(id tls.CurveID) bool {
+	return tls13OnlyCurves[id]
+}

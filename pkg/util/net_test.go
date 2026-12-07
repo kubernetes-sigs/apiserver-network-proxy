@@ -96,3 +96,65 @@ func TestGetTLSVersion(t *testing.T) {
 		})
 	}
 }
+
+func TestGetTLSCurveID(t *testing.T) {
+	tcs := map[string]struct {
+		name     string
+		expected tls.CurveID
+		ok       bool
+	}{
+		"iana name":           {name: "x25519", expected: tls.X25519, ok: true},
+		"iana name uppercase": {name: "X25519MLKEM768", expected: tls.X25519MLKEM768, ok: true},
+		"go string name":      {name: "CurveP256", expected: tls.CurveP256, ok: true},
+		"short alias":         {name: "p384", expected: tls.CurveP384, ok: true},
+		"mixed case":          {name: "SecP384r1MLKEM1024", expected: tls.SecP384r1MLKEM1024, ok: true},
+		"unknown name":        {name: "FutureGroup", expected: 0, ok: false},
+	}
+
+	for desc, tc := range tcs {
+		got, ok := GetTLSCurveID(tc.name)
+		if ok != tc.ok {
+			t.Errorf("[%s] GetTLSCurveID(%q) ok = %v, expected %v", desc, tc.name, ok, tc.ok)
+		}
+		if got != tc.expected {
+			t.Errorf("[%s] GetTLSCurveID(%q) = %d, expected %d", desc, tc.name, got, tc.expected)
+		}
+	}
+}
+
+func TestGetTLSCurveIDs(t *testing.T) {
+	curves, unrecognized := GetTLSCurveIDs([]string{"x25519", "FutureGroup", "secp256r1"})
+	if len(curves) != 2 {
+		t.Errorf("expected 2 parsed curves, got %d: %v", len(curves), curves)
+	}
+	if len(curves) == 2 && (curves[0] != tls.X25519 || curves[1] != tls.CurveP256) {
+		t.Errorf("unexpected parsed curves: %v", curves)
+	}
+	if len(unrecognized) != 1 || unrecognized[0] != "FutureGroup" {
+		t.Errorf("expected unrecognized [FutureGroup], got %v", unrecognized)
+	}
+
+	// duplicates pass through; deduplication is left to the consumer
+	curves, unrecognized = GetTLSCurveIDs([]string{"P256", "secp256r1"})
+	if len(curves) != 2 || len(unrecognized) != 0 {
+		t.Errorf("expected duplicates to pass through, got curves %v unrecognized %v", curves, unrecognized)
+	}
+
+	curves, _ = GetTLSCurveIDs(nil)
+	if len(curves) != 0 {
+		t.Errorf("expected no curves for nil input, got %v", curves)
+	}
+}
+
+func TestIsTLS13OnlyCurve(t *testing.T) {
+	for _, curve := range []tls.CurveID{tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.SecP384r1MLKEM1024} {
+		if !IsTLS13OnlyCurve(curve) {
+			t.Errorf("IsTLS13OnlyCurve(%d) = false, expected true", uint16(curve))
+		}
+	}
+	for _, curve := range []tls.CurveID{tls.X25519, tls.CurveP256, tls.CurveP384, tls.CurveP521} {
+		if IsTLS13OnlyCurve(curve) {
+			t.Errorf("IsTLS13OnlyCurve(%d) = true, expected false", uint16(curve))
+		}
+	}
+}
