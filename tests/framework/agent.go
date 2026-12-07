@@ -43,8 +43,9 @@ import (
 )
 
 type AgentOpts struct {
-	AgentID    string
-	ServerAddr string
+	AgentID          string
+	ServerAddr       string
+	AgentIdentifiers string
 }
 
 type AgentRunner interface {
@@ -243,6 +244,7 @@ func agentOptions(t testing.TB, opts AgentOpts) (*agentopts.GrpcProxyAgentOption
 	}
 
 	o.AgentID = opts.AgentID
+	o.AgentIdentifiers = opts.AgentIdentifiers
 	o.SyncInterval = 100 * time.Millisecond
 	o.SyncIntervalCap = 1 * time.Second
 	o.ProbeInterval = 100 * time.Millisecond

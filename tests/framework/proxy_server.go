@@ -36,9 +36,10 @@ import (
 )
 
 type ProxyServerOpts struct {
-	ServerCount int
-	Mode        string
-	AgentPort   int // Defaults to random port.
+	ServerCount     int
+	Mode            string
+	AgentPort       int // Defaults to random port.
+	ProxyStrategies string
 	// Nil keeps the server default; a pointer to zero disables the writer queue.
 	FrontendWriteChannelSize *int
 }
@@ -145,6 +146,9 @@ func serverOptions(t testing.TB, opts ProxyServerOpts) (*serveropts.ProxyRunOpti
 
 	o.ServerCount = opts.ServerCount
 	o.Mode = opts.Mode
+	if opts.ProxyStrategies != "" {
+		o.ProxyStrategies = opts.ProxyStrategies
+	}
 	if opts.FrontendWriteChannelSize != nil {
 		o.FrontendWriteChannelSize = *opts.FrontendWriteChannelSize
 	}

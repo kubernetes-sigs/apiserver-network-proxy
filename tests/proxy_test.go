@@ -1105,8 +1105,7 @@ func waitForConnectedServerCount(t testing.TB, expectedServerCount int, a framew
 	}
 }
 
-// waitForConnectedAgentCount waits for the proxy server to have the expected number of registered
-// agents (backends). This assumes the ProxyServer is using a single ProxyStrategy.
+// waitForConnectedAgentCount waits for the sum of the backend managers' counts.
 func waitForConnectedAgentCount(t testing.TB, expectedAgentCount int, ps framework.ProxyServer) {
 	t.Helper()
 	err := wait.PollImmediate(100*time.Millisecond, framework.ForeverTestTimeout, func() (bool, error) {
