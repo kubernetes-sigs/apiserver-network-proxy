@@ -113,7 +113,14 @@ type ProxyRunOptions struct {
 	// Minimum TLS version for server connections.
 	// Accepted values: VersionTLS10, VersionTLS11, VersionTLS12, VersionTLS13.
 	// If empty, defaults to VersionTLS12.
-	TLSMinVersion            string
+	TLSMinVersion string
+	// TLS named groups (key exchange groups) for server connections, applied
+	// as tls.Config.CurvePreferences. Accepted values are the IANA registered
+	// names from the "TLS Supported Groups" registry (e.g. "x25519",
+	// "secp256r1", "X25519MLKEM768"), and the names produced by
+	// tls.CurveID.String (e.g. "CurveP256"). If empty, Go's default group
+	// selection is used.
+	TLSGroups                []string
 	XfrChannelSize           int
 	FrontendWriteChannelSize int
 
@@ -170,6 +177,7 @@ func (o *ProxyRunOptions) Flags() *pflag.FlagSet {
 	flags.StringSliceVar(&o.CipherSuites, "cipher-suites", o.CipherSuites, "The comma separated list of allowed cipher suites. Has no effect on TLS1.3. Empty means allow default list.")
 	flags.StringVar(&o.TLSMinVersion, "tls-min-version", o.TLSMinVersion, "Minimum TLS version for server connections. Accepted values: VersionTLS10, VersionTLS11, VersionTLS12, VersionTLS13. Empty defaults to VersionTLS12.")
 	flags.BoolVar(&o.EnableTLSCertificateReload, "enable-tls-certificate-reload", o.EnableTLSCertificateReload, "If true, reload the TLS certificate, key and CA files when they change, without a restart. The files must be regular files or symlinks to them.")
+	flags.StringSliceVar(&o.TLSGroups, "tls-groups", o.TLSGroups, "The comma separated list of allowed TLS named groups (key exchange groups) for server connections, as IANA registered names (e.g. x25519, secp256r1, X25519MLKEM768). Empty means use Go's default group selection.")
 	flags.IntVar(&o.XfrChannelSize, "xfr-channel-size", o.XfrChannelSize, "The size of the two KNP server channels used in server for transferring data. One channel is for data coming from the Kubernetes API Server, and the other one is for data coming from the KNP agent.")
 	flags.IntVar(&o.FrontendWriteChannelSize, "frontend-write-channel-size", o.FrontendWriteChannelSize, "The number of packets buffered for each HTTP CONNECT frontend before backend receive processing blocks. Set to 0 to disable the queue and write synchronously.")
 	flags.BoolVar(&o.EnableLeaseController, "enable-lease-controller", o.EnableLeaseController, "Enable lease controller to publish and garbage collect proxy server leases.")
@@ -222,6 +230,7 @@ func (o *ProxyRunOptions) Print() {
 	klog.V(1).Infof("CipherSuites set to %q.\n", o.CipherSuites)
 	klog.V(1).Infof("TLSMinVersion set to %q.\n", o.TLSMinVersion)
 	klog.V(1).Infof("EnableTLSCertificateReload set to %v.\n", o.EnableTLSCertificateReload)
+	klog.V(1).Infof("TLSGroups set to %q.\n", o.TLSGroups)
 	klog.V(1).Infof("XfrChannelSize set to %d.\n", o.XfrChannelSize)
 	klog.V(1).Infof("FrontendWriteChannelSize set to %d.\n", o.FrontendWriteChannelSize)
 	klog.V(1).Infof("GracefulShutdownTimeout set to %v.\n", o.GracefulShutdownTimeout)
@@ -376,6 +385,33 @@ func (o *ProxyRunOptions) Validate() error {
 			}
 		}
 	}
+	// Validate the TLS named groups: unrecognized names are an error, since
+	// the table lists every group this build can offer and nothing outside
+	// it could take effect. An empty list is never an error; it means Go's
+	// default group selection. Warn when all configured groups are
+	// TLS 1.3-only, since clients bound to TLS 1.2 cannot connect.
+	if len(o.TLSGroups) != 0 {
+		curves, unrecognized := util.GetTLSCurveIDs(o.TLSGroups)
+		if len(unrecognized) != 0 {
+			return fmt.Errorf("unrecognized TLS groups in --tls-groups: %v", unrecognized)
+		}
+		allTLS13Only := true
+		for _, curve := range curves {
+			if !util.IsTLS13OnlyCurve(curve) {
+				allTLS13Only = false
+				break
+			}
+		}
+		if allTLS13Only {
+			minVer, err := util.GetTLSVersion(o.TLSMinVersion)
+			if err != nil {
+				return err
+			}
+			if minVer <= tls.VersionTLS12 {
+				klog.Warningf("--tls-groups contains only TLS 1.3-only groups; TLS 1.2 clients cannot connect")
+			}
+		}
+	}
 	// Validate labels provided.
 	if o.EnableLeaseController {
 		_, err := util.ParseLabels(o.LeaseLabel)
@@ -436,6 +472,7 @@ func NewProxyRunOptions() *ProxyRunOptions {
 		ProxyStrategies:           "default",
 		CipherSuites:              make([]string, 0),
 		TLSMinVersion:             "",
+		TLSGroups:                 make([]string, 0),
 		XfrChannelSize:            10,
 		FrontendWriteChannelSize:  10,
 		EnableLeaseController:     false,

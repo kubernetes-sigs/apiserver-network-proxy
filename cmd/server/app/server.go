@@ -405,7 +405,7 @@ func (p *Proxy) runUDSFrontendServer(ctx context.Context, o *options.ProxyRunOpt
 	return stop, nil
 }
 
-func (p *Proxy) getTLSConfig(caFile, certFile, keyFile string, cipherSuites []string, tlsMinVersion string) (*tls.Config, error) {
+func (p *Proxy) getTLSConfig(caFile, certFile, keyFile string, cipherSuites, tlsGroups []string, tlsMinVersion string) (*tls.Config, error) {
 	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load X509 key pair %s and %s: %v", certFile, keyFile, err)
@@ -413,13 +413,19 @@ func (p *Proxy) getTLSConfig(caFile, certFile, keyFile string, cipherSuites []st
 
 	cipherSuiteIDs := tlsCipherSuites(cipherSuites)
 
+	// Named groups restrict the groups offered for the handshake; the names
+	// were already validated by options.Validate, and the Go runtime ignores
+	// groups it does not support. An empty list means Go's default group
+	// selection: crypto/tls treats nil and empty CurvePreferences the same.
+	curveIDs, _ := util.GetTLSCurveIDs(tlsGroups)
+
 	minVersion, err := util.GetTLSVersion(tlsMinVersion)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse TLS min version: %v", err)
 	}
 
 	if caFile == "" {
-		return &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: minVersion, CipherSuites: cipherSuiteIDs}, nil // #nosec G402
+		return &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: minVersion, CipherSuites: cipherSuiteIDs, CurvePreferences: curveIDs}, nil // #nosec G402
 	}
 
 	certPool, err := certutil.NewPool(caFile)
@@ -428,11 +434,12 @@ func (p *Proxy) getTLSConfig(caFile, certFile, keyFile string, cipherSuites []st
 	}
 
 	tlsConfig := &tls.Config{ // #nosec G402
-		ClientAuth:   tls.RequireAndVerifyClientCert,
-		Certificates: []tls.Certificate{cert},
-		ClientCAs:    certPool,
-		MinVersion:   minVersion,
-		CipherSuites: cipherSuiteIDs,
+		ClientAuth:       tls.RequireAndVerifyClientCert,
+		Certificates:     []tls.Certificate{cert},
+		ClientCAs:        certPool,
+		MinVersion:       minVersion,
+		CipherSuites:     cipherSuiteIDs,
+		CurvePreferences: curveIDs,
 	}
 
 	return tlsConfig, nil
@@ -447,11 +454,14 @@ func (p *Proxy) getReloadingTLSConfig(ctx context.Context, o *options.ProxyRunOp
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse TLS min version: %w", err)
 	}
+	// Named groups apply to the reloading path as well; the names were
+	// already validated by options.Validate.
+	curveIDs, _ := util.GetTLSCurveIDs(o.TLSGroups)
 	hooks := util.TLSReloadHooks{
 		OnSuccess: func() { metrics.Metrics.ObserveTLSReloadSuccess(purpose) },
 		OnFailure: func() { metrics.Metrics.ObserveTLSReloadFailure(purpose) },
 	}
-	return util.GetReloadingServerTLSConfig(ctx, caFile, certFile, keyFile, nextProtos, tlsCipherSuites(o.CipherSuites), minVersion, hooks)
+	return util.GetReloadingServerTLSConfig(ctx, caFile, certFile, keyFile, nextProtos, tlsCipherSuites(o.CipherSuites), minVersion, curveIDs, hooks)
 }
 
 func (p *Proxy) runMTLSFrontendServer(ctx context.Context, o *options.ProxyRunOptions, s *server.ProxyServer) (StopFunc, error) {
@@ -466,7 +476,7 @@ func (p *Proxy) runMTLSFrontendServer(ctx context.Context, o *options.ProxyRunOp
 		}
 		tlsConfig, err = p.getReloadingTLSConfig(ctx, o, o.ServerCaCert, o.ServerCert, o.ServerKey, metrics.TLSPurposeFrontend, nextProtos)
 	} else {
-		tlsConfig, err = p.getTLSConfig(o.ServerCaCert, o.ServerCert, o.ServerKey, o.CipherSuites, o.TLSMinVersion)
+		tlsConfig, err = p.getTLSConfig(o.ServerCaCert, o.ServerCert, o.ServerKey, o.CipherSuites, o.TLSGroups, o.TLSMinVersion)
 	}
 	if err != nil {
 		return nil, err
@@ -529,7 +539,7 @@ func (p *Proxy) runAgentServer(ctx context.Context, o *options.ProxyRunOptions, 
 	if o.EnableTLSCertificateReload {
 		tlsConfig, err = p.getReloadingTLSConfig(ctx, o, o.ClusterCaCert, o.ClusterCert, o.ClusterKey, metrics.TLSPurposeCluster, nil)
 	} else {
-		tlsConfig, err = p.getTLSConfig(o.ClusterCaCert, o.ClusterCert, o.ClusterKey, o.CipherSuites, o.TLSMinVersion)
+		tlsConfig, err = p.getTLSConfig(o.ClusterCaCert, o.ClusterCert, o.ClusterKey, o.CipherSuites, o.TLSGroups, o.TLSMinVersion)
 	}
 	if err != nil {
 		return err
