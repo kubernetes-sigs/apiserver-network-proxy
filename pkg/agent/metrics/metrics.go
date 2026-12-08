@@ -43,7 +43,7 @@ const (
 var (
 	// Use buckets ranging from 5 ms to 30 seconds.
 	latencyBuckets = []float64{0.005, 0.025, 0.1, 0.5, 2.5, 10, 30}
-	// sendDurationBuckets has the same values as latencyBuckets in
+	// sendDurationBuckets, in seconds, has the same values as latencyBuckets in
 	// pkg/server/metrics, so the send histograms compare across server and agent.
 	sendDurationBuckets = []float64{0.000001, 0.00001, 0.0001, 0.005, 0.025, 0.1, 0.5, 2.5, 12.5}
 
