@@ -67,7 +67,6 @@ type endpointConn struct {
 	sendDone chan struct{}
 
 	cleanOnce sync.Once
-	warnChLim bool
 }
 
 func (e *endpointConn) cleanup() {
@@ -81,20 +80,16 @@ func (e *endpointConn) sendViaDataChannel(msg []byte) {
 			klog.InfoS("Recovered from attempt to write to closed channel")
 		}
 	}()
-	if e.warnChLim && len(e.dataCh) >= cap(e.dataCh) {
-		klog.V(2).InfoS("Data channel on agent is full", "connectionID", e.connID)
-	}
 
 	select {
 	case e.dataCh <- msg:
-		return
 	default:
+		klog.V(2).InfoS("Data channel on agent is full", "connectionID", e.connID)
+		blocked := metrics.Metrics.BlockedDataChannels()
+		blocked.Inc()
+		defer blocked.Dec()
+		e.dataCh <- msg
 	}
-
-	blocked := metrics.Metrics.BlockedDataChannels()
-	blocked.Inc()
-	defer blocked.Dec()
-	e.dataCh <- msg
 }
 
 // sendViaSendChannel returns false if stopCh closes before msg is sent.
@@ -107,6 +102,7 @@ func (e *endpointConn) sendViaSendChannel(msg []byte, stopCh <-chan struct{}) bo
 	default:
 	}
 
+	klog.V(2).InfoS("Send channel on agent is full", "connectionID", e.connID)
 	blocked := metrics.Metrics.BlockedSendChannels()
 	blocked.Inc()
 	defer blocked.Dec()
@@ -193,8 +189,6 @@ type Client struct {
 	// token's value is auto-rotated by kubernetes, based on projected volume configuration.
 	serviceAccountTokenPath string
 
-	warnOnChannelLimit bool
-
 	// connectTimeout bounds how long Connect waits for the proxy server
 	// headers. Zero means no limit.
 	connectTimeout time.Duration
@@ -212,7 +206,6 @@ func newAgentClient(address, agentID, agentIdentifiers string, cs *ClientSet, op
 		stopCh:                  make(chan struct{}),
 		serviceAccountTokenPath: cs.serviceAccountTokenPath,
 		connManager:             newConnectionManager(),
-		warnOnChannelLimit:      cs.warnOnChannelLimit,
 		connectTimeout:          cs.connectTimeout,
 	}
 	serverCount, err := a.Connect()
@@ -445,12 +438,11 @@ func (a *Client) Serve() {
 			sendCh := make(chan []byte, a.cs.xfrChannelSize)
 			sendDone := make(chan struct{})
 			eConn := &endpointConn{
-				connID:    connID,
-				dataCh:    dataCh,
-				dialDone:  dialDone,
-				sendCh:    sendCh,
-				sendDone:  sendDone,
-				warnChLim: a.warnOnChannelLimit,
+				connID:   connID,
+				dataCh:   dataCh,
+				dialDone: dialDone,
+				sendCh:   sendCh,
+				sendDone: sendDone,
 			}
 			eConn.cleanFunc = func() {
 				// block on purpose
@@ -674,9 +666,6 @@ func (a *Client) remoteToSendChannel(connID int64, eConn *endpointConn) {
 		data := make([]byte, n)
 		copy(data, buf[:n])
 
-		if eConn.warnChLim && len(eConn.sendCh) >= cap(eConn.sendCh) {
-			klog.V(2).InfoS("Send channel on agent is full", "connectionID", eConn.connID)
-		}
 		if !eConn.sendViaSendChannel(data, a.stopCh) {
 			return
 		}

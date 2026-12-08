@@ -95,8 +95,7 @@ type ClientSet struct {
 	// by the server when choosing agent
 	agentIdentifiers string
 
-	warnOnChannelLimit bool
-	xfrChannelSize     int
+	xfrChannelSize int
 
 	// serverCountSource controls how we compute the server count.
 	// The proxy server sends the serverCount header to each connecting agent,
@@ -199,7 +198,6 @@ type ClientSetConfig struct {
 	ConnectTimeout          time.Duration
 	DialOptions             []grpc.DialOption
 	ServiceAccountTokenPath string
-	WarnOnChannelLimit      bool
 	SyncForever             bool
 	CountServerLeases       bool
 	XfrChannelSize          int
@@ -218,7 +216,6 @@ func (cc *ClientSetConfig) NewAgentClientSet(drainCh, stopCh <-chan struct{}) *C
 		connectTimeout:          cc.ConnectTimeout,
 		dialOptions:             cc.DialOptions,
 		serviceAccountTokenPath: cc.ServiceAccountTokenPath,
-		warnOnChannelLimit:      cc.WarnOnChannelLimit,
 		syncForever:             cc.SyncForever,
 		countServerLeases:       cc.CountServerLeases,
 		drainCh:                 drainCh,
