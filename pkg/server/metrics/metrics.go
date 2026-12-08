@@ -71,6 +71,8 @@ type ServerMetrics struct {
 	leaseDeletes         *prometheus.CounterVec
 	leaseListLatencies   *prometheus.HistogramVec
 	leaseLists           *prometheus.CounterVec
+	tlsReloadFailures    *prometheus.CounterVec
+	tlsReloadLastSuccess *prometheus.GaugeVec
 }
 
 // newServerMetrics create a new ServerMetrics, configured with default metric names.
@@ -263,8 +265,28 @@ func newServerMetrics() *ServerMetrics {
 		},
 		[]string{"http_status_code", "reason"},
 	)
+	tlsReloadFailures := prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: Namespace,
+			Subsystem: Subsystem,
+			Name:      "tls_certificate_reload_failure_total",
+			Help:      "Count of failed TLS certificate reload attempts, labeled by the purpose (frontend or cluster) the certificates are configured for.",
+		},
+		[]string{"purpose"},
+	)
+	tlsReloadLastSuccess := prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: Namespace,
+			Subsystem: Subsystem,
+			Name:      "tls_certificate_last_reload_success_timestamp_seconds",
+			Help:      "Unix timestamp of the last TLS certificate reload attempt that confirmed valid files, including attempts that found them unchanged. Labeled by the purpose (frontend or cluster) the certificates are configured for.",
+		},
+		[]string{"purpose"},
+	)
 	streamPackets := commonmetrics.MakeStreamPacketsTotalMetric(Namespace, Subsystem)
 	streamErrors := commonmetrics.MakeStreamErrorsTotalMetric(Namespace, Subsystem)
+	prometheus.MustRegister(tlsReloadFailures)
+	prometheus.MustRegister(tlsReloadLastSuccess)
 	prometheus.MustRegister(endpointLatencies)
 	prometheus.MustRegister(frontendLatencies)
 	prometheus.MustRegister(connectionDuration)
@@ -310,6 +332,8 @@ func newServerMetrics() *ServerMetrics {
 		leaseDeletes:         leaseDeletes,
 		leaseListLatencies:   leaseListLatencies,
 		leaseLists:           leaseLists,
+		tlsReloadFailures:    tlsReloadFailures,
+		tlsReloadLastSuccess: tlsReloadLastSuccess,
 	}
 }
 
@@ -331,6 +355,30 @@ func (s *ServerMetrics) Reset() {
 	s.dialFailures.Reset()
 	s.streamPackets.Reset()
 	s.streamErrors.Reset()
+	s.tlsReloadFailures.Reset()
+	s.tlsReloadLastSuccess.Reset()
+}
+
+// TLSPurpose is the listener whose TLS certificates are reloaded.
+type TLSPurpose string
+
+const (
+	TLSPurposeFrontend TLSPurpose = "frontend" // The frontend listener.
+	TLSPurposeCluster  TLSPurpose = "cluster"  // The agent listener.
+)
+
+// ObserveTLSReloadFailure records a failed TLS certificate reload attempt for
+// the given purpose.
+func (s *ServerMetrics) ObserveTLSReloadFailure(purpose TLSPurpose) {
+	s.tlsReloadFailures.WithLabelValues(string(purpose)).Inc()
+}
+
+// ObserveTLSReloadSuccess records the time of a TLS certificate reload attempt
+// that found valid files for the given purpose.
+func (s *ServerMetrics) ObserveTLSReloadSuccess(purpose TLSPurpose) {
+	// Export the failure count from the first load, starting at 0.
+	s.tlsReloadFailures.WithLabelValues(string(purpose))
+	s.tlsReloadLastSuccess.WithLabelValues(string(purpose)).SetToCurrentTime()
 }
 
 // CulledLeasesInc increments the number of leases that the GC controller has culled.
