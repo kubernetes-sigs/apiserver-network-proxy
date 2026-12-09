@@ -97,8 +97,10 @@ make docker-build
 ## Certificate rotation
 
 With `--enable-tls-certificate-reload`, the proxy server and agent reload their TLS certificate, key
-and CA files when they change, without a restart. If a reload fails, the last valid files stay in use
-and `tls_certificate_reload_failure_total` counts the failure.
+and CA files when they change, without a restart. A change can take up to a minute to be picked up.
+On Linux they watch the files and a Secret volume's `..data` symlink. On other platforms and for
+other file layouts they rely on a poll. If a reload fails, the last valid files stay in use and
+`tls_certificate_reload_failure_total` counts the failure.
 
 ## Examples
 
