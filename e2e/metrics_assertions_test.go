@@ -32,7 +32,8 @@ import (
 
 const (
 	// The agent serves its metrics from the health server; 8094 is its admin
-	// server. The server serves metrics from its admin server.
+	// server. The server serves metrics from its health server too, and its
+	// admin server keeps /metrics for backward compatibility.
 	agentHealthPort = 8093
 	serverAdminPort = 8095
 

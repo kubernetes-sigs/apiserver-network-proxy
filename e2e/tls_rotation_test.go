@@ -53,7 +53,7 @@ const (
 	frontendTLSMountPath   = "/var/run/konnectivity/frontend-tls"
 	clusterTLSMountPath    = "/var/run/konnectivity/cluster-tls"
 	agentTLSMountPath      = "/var/run/konnectivity/agent-tls"
-	tlsRotationWaitTimeout = 2 * time.Minute
+	tlsRotationWaitTimeout = 3 * time.Minute // covers kubelet's Secret volume update and one reload poll
 
 	tlsRotationServerReplicas = 2
 	tlsRotationAgentReplicas  = 1
@@ -143,7 +143,9 @@ func TestTLSCertificateRotation(t *testing.T) {
 func assessTLSRotation(material tlsRotationMaterial) func(context.Context, *testing.T, *envconf.Config) context.Context {
 	return func(ctx context.Context, t *testing.T, cfg *envconf.Config) context.Context {
 		parentCtx := ctx
-		ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		// The checks before the rotation can use up to one
+		// tlsRotationWaitTimeout and still leave the rotation a full one.
+		ctx, cancel := context.WithTimeout(ctx, 2*tlsRotationWaitTimeout)
 		defer cancel()
 		restConfig := cfg.Client().RESTConfig()
 		clientset := kubernetes.NewForConfigOrDie(restConfig)
