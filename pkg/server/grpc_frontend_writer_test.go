@@ -92,6 +92,16 @@ func newGRPCWriterTestServer(t *testing.T, queueSize int) *writerTestServer {
 // its dial with connection ID id.
 func (s *writerTestServer) establishGRPC(t *testing.T, id int64) *grpcTestFrontend {
 	t.Helper()
+	f := s.establishGRPCPendingDial(t, id)
+	s.send(t, dialRspPkt(id, id))
+	f.expect(t, client.PacketType_DIAL_RSP, "")
+	return f
+}
+
+// establishGRPCPendingDial serves a gRPC frontend with ProxyServer.Proxy and
+// waits for its dial id to reach the agent, without answering it.
+func (s *writerTestServer) establishGRPCPendingDial(t *testing.T, id int64) *grpcTestFrontend {
+	t.Helper()
 	ctx, cancel := context.WithCancel(metadata.NewIncomingContext(context.Background(),
 		metadata.Pairs(header.UserAgent, "test")))
 	f := &grpcTestFrontend{
@@ -122,9 +132,19 @@ func (s *writerTestServer) establishGRPC(t *testing.T, id int64) *grpcTestFronte
 		}
 		break
 	}
-	s.send(t, dialRspPkt(id, id))
-	f.expect(t, client.PacketType_DIAL_RSP, "")
 	return f
+}
+
+func (f *grpcTestFrontend) expectDialFailure(t *testing.T) {
+	t.Helper()
+	select {
+	case pkt := <-f.sent:
+		if pkt.Type != client.PacketType_DIAL_RSP || pkt.GetDialResponse().GetError() == "" {
+			t.Fatalf("frontend received %v, want a failed DIAL_RSP", pkt)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("frontend did not receive a failed DIAL_RSP")
+	}
 }
 
 func TestGRPCFrontendWriteChannelSize(t *testing.T) {
@@ -264,4 +284,194 @@ func TestGRPCFrontendDrainWaitsForSendInProgress(t *testing.T) {
 		close(f.release)
 		<-drained
 	})
+}
+
+func TestGRPCFrontendWriterBackendDisconnect(t *testing.T) {
+	for _, cleanEOF := range []bool{false, true} {
+		t.Run(fmt.Sprintf("clean-eof=%t", cleanEOF), func(t *testing.T) {
+			s := newGRPCWriterTestServer(t, 1)
+			slow := s.establishGRPC(t, 1)
+			healthy := s.establishGRPC(t, 2)
+
+			// A dial still waiting for its DIAL_RSP on this agent.
+			pending := s.establishGRPCPendingDial(t, 3)
+
+			s.send(t, dataPkt(1, []byte("blocked")))
+			s.send(t, dataPkt(1, []byte("queued")))
+			overflowSent := make(chan struct{})
+			go func() {
+				defer close(overflowSent)
+				s.packets <- dataPkt(1, []byte("overflow"))
+			}()
+			waitWriterSignal(t, overflowSent, "dispatch of the overflow packet")
+			waitWriterMetrics(t, 1, 1)
+
+			// The agent goes away while the receive loop is blocked on the
+			// slow frontend's full queue.
+			if cleanEOF {
+				s.backend.receivedEOF.Store(true)
+			}
+			s.cancel()
+			packets := s.packets
+			s.packets = make(chan *client.Packet)
+			close(packets)
+
+			want := []string{"blocked", "queued"}
+			if cleanEOF {
+				// After a clean EOF the agent's last packets are delivered,
+				// so the loop waits for the slow frontend to read.
+				want = append(want, "overflow")
+			} else {
+				// Otherwise the blocked packet is dropped and the cleanup
+				// runs while the slow frontend is still not reading.
+				waitWriterSignal(t, s.done, "receive loop exit on agent disconnect")
+				healthy.expect(t, client.PacketType_CLOSE_RSP, "")
+				pending.expectDialFailure(t)
+			}
+			for _, payload := range want {
+				slow.expect(t, client.PacketType_DATA, payload)
+			}
+			slow.expect(t, client.PacketType_CLOSE_RSP, "")
+			if cleanEOF {
+				waitWriterSignal(t, s.done, "receive loop exit after clean EOF")
+				healthy.expect(t, client.PacketType_CLOSE_RSP, "")
+				pending.expectDialFailure(t)
+			}
+			waitWriterMetrics(t, 0, 0)
+		})
+	}
+}
+
+// TestGRPCFrontendWriterDialAnswerAfterBackendDisconnect covers a dial answer
+// that is still waiting in the receive loop when the agent goes away. The
+// dial is no longer pending once its answer is read, so the frontend must
+// learn how the dial ended from the answer itself.
+func TestGRPCFrontendWriterDialAnswerAfterBackendDisconnect(t *testing.T) {
+	failedDialRsp := func(dialID int64) *client.Packet {
+		pkt := dialRspPkt(dialID, 0)
+		pkt.GetDialResponse().Error = "dial failed"
+		return pkt
+	}
+	for _, answer := range []struct {
+		name    string
+		pkt     func(dialID int64) *client.Packet
+		wantRsp client.PacketType
+		// wantOK is whether a frontend with room receives a successful
+		// DIAL_RSP, and so also a CLOSE_RSP from the cleanup.
+		wantOK bool
+	}{
+		{"dial-rsp", func(id int64) *client.Packet { return dialRspPkt(id, id) }, client.PacketType_DIAL_RSP, true},
+		{"failed-dial-rsp", failedDialRsp, client.PacketType_DIAL_RSP, false},
+		{"dial-cls", dialClosePkt, client.PacketType_DIAL_CLS, false},
+	} {
+		for _, queueFull := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/queue-full=%t", answer.name, queueFull), func(t *testing.T) {
+				s := newGRPCWriterTestServer(t, 1)
+				slow := s.establishGRPC(t, 1)
+
+				// The dial is made on the slow frontend's stream when its
+				// queue is full, and on a stream of its own otherwise.
+				const dialID = 3
+				dialer := slow
+				if queueFull {
+					slow.recv <- dialReqPkt(dialID)
+					waitDialReqAtAgent(t, s, dialID)
+				} else {
+					dialer = s.establishGRPCPendingDial(t, dialID)
+				}
+
+				s.send(t, dataPkt(1, []byte("blocked")))
+				s.send(t, dataPkt(1, []byte("queued")))
+				overflowSent := make(chan struct{})
+				go func() {
+					defer close(overflowSent)
+					s.packets <- dataPkt(1, []byte("overflow"))
+				}()
+				waitWriterSignal(t, overflowSent, "dispatch of the overflow packet")
+				waitWriterMetrics(t, 1, 1)
+
+				// The dial answer is next in line when the agent goes away.
+				answerSent := make(chan struct{})
+				go func() {
+					defer close(answerSent)
+					s.packets <- answer.pkt(dialID)
+				}()
+				s.cancel()
+				waitWriterSignal(t, answerSent, "dispatch of the dial answer")
+				packets := s.packets
+				s.packets = make(chan *client.Packet)
+				close(packets)
+				waitWriterSignal(t, s.done, "receive loop exit on agent disconnect")
+
+				if !queueFull {
+					got := expectPacket(t, dialer)
+					if got.Type != answer.wantRsp {
+						t.Fatalf("dialer received %v, want %v", got.Type, answer.wantRsp)
+					}
+					if answer.wantOK {
+						if got.GetDialResponse().GetError() != "" {
+							t.Fatalf("dialer received a failed DIAL_RSP %v, want the agent's answer", got)
+						}
+						dialer.expect(t, client.PacketType_CLOSE_RSP, "")
+					}
+					slow.expect(t, client.PacketType_DATA, "blocked")
+					slow.expect(t, client.PacketType_DATA, "queued")
+					slow.expect(t, client.PacketType_CLOSE_RSP, "")
+					waitWriterMetrics(t, 0, 0)
+					return
+				}
+
+				slow.expect(t, client.PacketType_DATA, "blocked")
+				slow.expect(t, client.PacketType_DATA, "queued")
+				// The dial answer and the cleanup's CLOSE_RSP for connection
+				// 1 are both queued after the agent went away, in either order.
+				var gotAnswer, gotClose bool
+				for range 2 {
+					got := expectPacket(t, slow)
+					switch {
+					case got.Type == client.PacketType_CLOSE_RSP && got.GetCloseResponse().GetConnectID() == 1:
+						gotClose = true
+					case got.Type == answer.wantRsp && got.Type == client.PacketType_DIAL_CLS:
+						gotAnswer = got.GetCloseDial().GetRandom() == dialID
+					case got.Type == client.PacketType_DIAL_RSP:
+						if got.GetDialResponse().GetRandom() != dialID || got.GetDialResponse().GetError() == "" {
+							t.Fatalf("slow frontend received %v, want a failed DIAL_RSP for dial %d", got, dialID)
+						}
+						gotAnswer = true
+					default:
+						t.Fatalf("slow frontend received unexpected %v", got)
+					}
+				}
+				if !gotAnswer || !gotClose {
+					t.Fatalf("got dial answer = %t, CLOSE_RSP = %t; want both", gotAnswer, gotClose)
+				}
+				waitWriterMetrics(t, 0, 0)
+			})
+		}
+	}
+}
+
+func waitDialReqAtAgent(t *testing.T, s *writerTestServer, dialID int64) {
+	t.Helper()
+	for {
+		select {
+		case pkt := <-s.toAgent:
+			if pkt.GetDialRequest().GetRandom() == dialID {
+				return
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("DIAL_REQ %d did not reach the agent", dialID)
+		}
+	}
+}
+
+func expectPacket(t *testing.T, f *grpcTestFrontend) *client.Packet {
+	t.Helper()
+	select {
+	case pkt := <-f.sent:
+		return pkt
+	case <-time.After(5 * time.Second):
+		t.Fatal("frontend did not receive a packet")
+		return nil
+	}
 }
