@@ -96,7 +96,7 @@ func TestServerTLSConfigReloaderRejectsMixedProjectedGenerations(t *testing.T) {
 	firstCert, firstKey := firstCA.IssueServing(t, "server-one", "proxy.test")
 	firstClientCert, firstClientKey := firstCA.IssueClient(t, "client-one")
 	writeProjectedTLSFiles(t, dir, "generation-1", firstCA.PEM, firstCert, firstKey)
-	reloader, err := newServerTLSConfigReloader(caFile, certFile, keyFile, nil, nil, tls.VersionTLS12, TLSReloadHooks{})
+	reloader, err := newServerTLSConfigReloader(caFile, certFile, keyFile, nil, nil, tls.VersionTLS12, nil, TLSReloadHooks{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -178,7 +178,7 @@ func TestServerTLSConfigReloaderSessionResumption(t *testing.T) {
 			clientCA := proxytesting.NewTestCA(t, "client-ca")
 			cert, key := servingCA.IssueServing(t, "server", "proxy.test")
 			writeTLSFiles(t, caFile, certFile, keyFile, clientCA.PEM, cert, key)
-			reloader, err := newServerTLSConfigReloader(caFile, certFile, keyFile, nil, nil, version, TLSReloadHooks{})
+			reloader, err := newServerTLSConfigReloader(caFile, certFile, keyFile, nil, nil, version, nil, TLSReloadHooks{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -249,7 +249,7 @@ func TestServerTLSConfigReloaderKeepsLastValidMaterialOnPartialUpdate(t *testing
 	firstClientCert, firstClientKey := firstCA.IssueClient(t, "client-one")
 	writeTLSFiles(t, caFile, certFile, keyFile, firstCA.PEM, firstServerCert, firstServerKey)
 
-	reloader, err := newServerTLSConfigReloader(caFile, certFile, keyFile, nil, nil, tls.VersionTLS12, TLSReloadHooks{})
+	reloader, err := newServerTLSConfigReloader(caFile, certFile, keyFile, nil, nil, tls.VersionTLS12, nil, TLSReloadHooks{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +295,7 @@ func TestServerTLSConfigReloaderRejectsMalformedCertificateChain(t *testing.T) {
 	firstClientCert, firstClientKey := firstCA.IssueClient(t, "client-one")
 	writeTLSFiles(t, caFile, certFile, keyFile, firstCA.PEM, firstServerCert, firstServerKey)
 
-	reloader, err := newServerTLSConfigReloader(caFile, certFile, keyFile, nil, nil, tls.VersionTLS12, TLSReloadHooks{})
+	reloader, err := newServerTLSConfigReloader(caFile, certFile, keyFile, nil, nil, tls.VersionTLS12, nil, TLSReloadHooks{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -336,7 +336,7 @@ func TestServerTLSConfigReloaderRejectsPartiallyInvalidTrustBundle(t *testing.T)
 	firstClientCert, firstClientKey := firstCA.IssueClient(t, "client-one")
 	writeTLSFiles(t, caFile, certFile, keyFile, firstCA.PEM, firstServerCert, firstServerKey)
 
-	reloader, err := newServerTLSConfigReloader(caFile, certFile, keyFile, nil, nil, tls.VersionTLS12, TLSReloadHooks{})
+	reloader, err := newServerTLSConfigReloader(caFile, certFile, keyFile, nil, nil, tls.VersionTLS12, nil, TLSReloadHooks{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -384,7 +384,7 @@ func TestReloadingServerTLSConfigWatchesProjectedFiles(t *testing.T) {
 	var failures atomic.Int64
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	tlsConfig, err := GetReloadingServerTLSConfig(ctx, caFile, certFile, keyFile, []string{"h2"}, nil, tls.VersionTLS12, TLSReloadHooks{
+	tlsConfig, err := GetReloadingServerTLSConfig(ctx, caFile, certFile, keyFile, []string{"h2"}, nil, tls.VersionTLS12, nil, TLSReloadHooks{
 		OnFailure: func() { failures.Add(1) },
 	})
 	if err != nil {
@@ -474,7 +474,7 @@ func TestServerTLSConfigReloaderRejectsEmptyConfiguredClientCA(t *testing.T) {
 		serverCert, serverKey := ca.IssueServing(t, "server", "proxy.test")
 		writeTLSFiles(t, caFile, certFile, keyFile, nil, serverCert, serverKey)
 
-		if _, err := newServerTLSConfigReloader(caFile, certFile, keyFile, nil, nil, tls.VersionTLS12, TLSReloadHooks{}); err == nil {
+		if _, err := newServerTLSConfigReloader(caFile, certFile, keyFile, nil, nil, tls.VersionTLS12, nil, TLSReloadHooks{}); err == nil {
 			t.Fatal("empty configured client CA unexpectedly loaded")
 		}
 	})
@@ -487,7 +487,7 @@ func TestServerTLSConfigReloaderRejectsEmptyConfiguredClientCA(t *testing.T) {
 		clientCert, clientKey := ca.IssueClient(t, "client")
 		writeTLSFiles(t, caFile, certFile, keyFile, ca.PEM, serverCert, serverKey)
 
-		reloader, err := newServerTLSConfigReloader(caFile, certFile, keyFile, nil, nil, tls.VersionTLS12, TLSReloadHooks{})
+		reloader, err := newServerTLSConfigReloader(caFile, certFile, keyFile, nil, nil, tls.VersionTLS12, nil, TLSReloadHooks{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -517,7 +517,7 @@ func TestServerTLSConfigReloaderRetriesPartialUpdate(t *testing.T) {
 
 		successes := make(chan struct{}, 1)
 		failures := make(chan struct{}, 1)
-		reloader, err := newServerTLSConfigReloader(caFile, certFile, keyFile, nil, nil, tls.VersionTLS12, TLSReloadHooks{
+		reloader, err := newServerTLSConfigReloader(caFile, certFile, keyFile, nil, nil, tls.VersionTLS12, nil, TLSReloadHooks{
 			OnSuccess: func() { successes <- struct{}{} },
 			OnFailure: func() { failures <- struct{}{} },
 		})
@@ -584,7 +584,7 @@ func TestServerTLSConfigReloaderReportsMissingFile(t *testing.T) {
 		writeTLSFiles(t, caFile, certFile, keyFile, ca.PEM, cert, key)
 
 		failures := make(chan struct{}, 1)
-		reloader, err := newServerTLSConfigReloader(caFile, certFile, keyFile, nil, nil, tls.VersionTLS12, TLSReloadHooks{
+		reloader, err := newServerTLSConfigReloader(caFile, certFile, keyFile, nil, nil, tls.VersionTLS12, nil, TLSReloadHooks{
 			OnFailure: func() {
 				select {
 				case failures <- struct{}{}:
@@ -624,7 +624,7 @@ func TestServerTLSConfigReloaderPollingFallback(t *testing.T) {
 	firstServerCert, firstServerKey := firstCA.IssueServing(t, "server-one", "proxy.test")
 	writeTLSFiles(t, caFile, certFile, keyFile, firstCA.PEM, firstServerCert, firstServerKey)
 
-	reloader, err := newServerTLSConfigReloader(caFile, certFile, keyFile, nil, nil, tls.VersionTLS12, TLSReloadHooks{})
+	reloader, err := newServerTLSConfigReloader(caFile, certFile, keyFile, nil, nil, tls.VersionTLS12, nil, TLSReloadHooks{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -653,7 +653,7 @@ func TestServerTLSConfigWithoutClientCA(t *testing.T) {
 	clientCert, clientKey := ca.IssueClient(t, "client")
 	writeTLSFiles(t, filepath.Join(dir, "unused-ca.crt"), certFile, keyFile, ca.PEM, serverCert, serverKey)
 
-	reloader, err := newServerTLSConfigReloader("", certFile, keyFile, nil, nil, tls.VersionTLS12, TLSReloadHooks{})
+	reloader, err := newServerTLSConfigReloader("", certFile, keyFile, nil, nil, tls.VersionTLS12, nil, TLSReloadHooks{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -674,7 +674,8 @@ func TestServerTLSConfigReloaderPreservesListenerSettings(t *testing.T) {
 
 	nextProtos := []string{"h2", "custom"}
 	cipherSuites := []uint16{tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256}
-	reloader, err := newServerTLSConfigReloader(caFile, certFile, keyFile, nextProtos, cipherSuites, tls.VersionTLS13, TLSReloadHooks{})
+	curvePreferences := []tls.CurveID{tls.X25519, tls.CurveP256}
+	reloader, err := newServerTLSConfigReloader(caFile, certFile, keyFile, nextProtos, cipherSuites, tls.VersionTLS13, curvePreferences, TLSReloadHooks{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -692,6 +693,9 @@ func TestServerTLSConfigReloaderPreservesListenerSettings(t *testing.T) {
 	}
 	if configForClient.MinVersion != tls.VersionTLS13 {
 		t.Fatalf("MinVersion = %v, want %v", configForClient.MinVersion, tls.VersionTLS13)
+	}
+	if !slices.Equal(configForClient.CurvePreferences, curvePreferences) {
+		t.Fatalf("CurvePreferences = %v, want %v", configForClient.CurvePreferences, curvePreferences)
 	}
 }
 
