@@ -752,9 +752,9 @@ func (a *Client) dataChannelToRemote(connID int64, eConn *endpointConn) {
 				// "use of closed network connection" errors are expected upon receiving CLOSE_REQ
 				// If connID doesn't exist in connManager, we assume the connection was meant to be closed.
 				if _, ok := a.connManager.Get(connID); !ok {
-					klog.V(5).InfoS("writing to a closed connection", "connectionID", connID, "err", err, "writeDuration", time.Since(start))
+					klog.V(5).InfoS("writing to a closed connection", "connectionID", connID, "err", err)
 				} else {
-					klog.ErrorS(err, "conn write failure", "connectionID", connID, "writeDuration", time.Since(start))
+					klog.ErrorS(err, "conn write failure", "connectionID", connID)
 				}
 				return
 			}
