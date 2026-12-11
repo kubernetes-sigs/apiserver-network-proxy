@@ -51,6 +51,7 @@ var (
 type ServerMetrics struct {
 	endpointLatencies    *prometheus.HistogramVec
 	frontendLatencies    *prometheus.HistogramVec
+	frontendEnqueueTimes *prometheus.HistogramVec
 	backendSendLockWait  *prometheus.HistogramVec
 	backendSendLatencies *prometheus.HistogramVec
 	connectionDuration   *prometheus.HistogramVec
@@ -95,6 +96,16 @@ func newServerMetrics() *ServerMetrics {
 			Subsystem: Subsystem,
 			Name:      "frontend_write_duration_seconds",
 			Help:      "Frontend Send duration in seconds; when HTTP-CONNECT buffering is enabled, established traffic measures queue admission, not the asynchronous socket write.",
+			Buckets:   latencyBuckets,
+		},
+		[]string{},
+	)
+	frontendEnqueueTimes := prometheus.NewHistogramVec(
+		prometheus.HistogramOpts{
+			Namespace: Namespace,
+			Subsystem: Subsystem,
+			Name:      "frontend_receive_channel_enqueue_duration_seconds",
+			Help:      "Time in seconds to enqueue a packet read from a frontend onto its receive channel.",
 			Buckets:   latencyBuckets,
 		},
 		[]string{},
@@ -311,6 +322,7 @@ func newServerMetrics() *ServerMetrics {
 	prometheus.MustRegister(tlsReloadLastSuccess)
 	prometheus.MustRegister(endpointLatencies)
 	prometheus.MustRegister(frontendLatencies)
+	prometheus.MustRegister(frontendEnqueueTimes)
 	prometheus.MustRegister(backendSendLockWait)
 	prometheus.MustRegister(backendSendLatencies)
 	prometheus.MustRegister(connectionDuration)
@@ -336,6 +348,7 @@ func newServerMetrics() *ServerMetrics {
 	return &ServerMetrics{
 		endpointLatencies:    endpointLatencies,
 		frontendLatencies:    frontendLatencies,
+		frontendEnqueueTimes: frontendEnqueueTimes,
 		backendSendLockWait:  backendSendLockWait,
 		backendSendLatencies: backendSendLatencies,
 		connectionDuration:   connectionDuration,
@@ -367,6 +380,7 @@ func newServerMetrics() *ServerMetrics {
 func (s *ServerMetrics) Reset() {
 	s.endpointLatencies.Reset()
 	s.frontendLatencies.Reset()
+	s.frontendEnqueueTimes.Reset()
 	s.backendSendLockWait.Reset()
 	s.backendSendLatencies.Reset()
 	s.connectionDuration.Reset()
@@ -434,6 +448,12 @@ func (s *ServerMetrics) ObserveBackendConnectionDuration(elapsed time.Duration) 
 // for queue space, not the socket write performed later by the frontend writer.
 func (s *ServerMetrics) ObserveFrontendWriteLatency(elapsed time.Duration) {
 	s.frontendLatencies.WithLabelValues().Observe(elapsed.Seconds())
+}
+
+// ObserveFrontendEnqueueDuration records how long it takes to enqueue a
+// packet read from a frontend onto its receive channel.
+func (s *ServerMetrics) ObserveFrontendEnqueueDuration(elapsed time.Duration) {
+	s.frontendEnqueueTimes.WithLabelValues().Observe(elapsed.Seconds())
 }
 
 // ObserveBackendSendLockWait records how long a packet waited for the send
