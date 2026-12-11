@@ -64,6 +64,7 @@ func TestDefaultServerOptions(t *testing.T) {
 	assertDefaultValue(t, "ProxyStrategies", defaultServerOptions.ProxyStrategies, "default")
 	assertDefaultValue(t, "CipherSuites", defaultServerOptions.CipherSuites, make([]string, 0))
 	assertDefaultValue(t, "TLSMinVersion", defaultServerOptions.TLSMinVersion, "")
+	assertDefaultValue(t, "TLSGroups", defaultServerOptions.TLSGroups, make([]string, 0))
 	assertDefaultValue(t, "EnableTLSCertificateReload", defaultServerOptions.EnableTLSCertificateReload, false)
 	assertDefaultValue(t, "XfrChannelSize", defaultServerOptions.XfrChannelSize, 10)
 	assertDefaultValue(t, "FrontendWriteChannelSize", defaultServerOptions.FrontendWriteChannelSize, 10)
@@ -288,5 +289,95 @@ func TestValidate(t *testing.T) {
 			assert.IsType(t, tc.expected, actual, "Validation for field %s, got the wrong type.", tc.field)
 			assert.Equal(t, tc.expected, actual, "Validation for field %s, got the wrong value.", tc.field)
 		})
+	}
+}
+
+func TestValidateTLSGroups(t *testing.T) {
+	tempFile, err := os.CreateTemp("", "server-ca-cert")
+	if err != nil {
+		t.Fatalf("failed to create temp file: %v", err)
+	}
+	defer os.Remove(tempFile.Name())
+	tempFile.Close()
+
+	tcs := map[string]struct {
+		groups   []string
+		expected error
+	}{
+		"no groups": {
+			groups:   nil,
+			expected: nil,
+		},
+		"valid groups": {
+			groups:   []string{"x25519", "secp256r1"},
+			expected: nil,
+		},
+		"an unrecognized name is an error": {
+			groups:   []string{"x25519", "FutureGroup"},
+			expected: fmt.Errorf("unrecognized TLS groups in --tls-groups: [FutureGroup]"),
+		},
+		"only unrecognized groups": {
+			groups:   []string{"FutureGroup1", "FutureGroup2"},
+			expected: fmt.Errorf("unrecognized TLS groups in --tls-groups: [FutureGroup1 FutureGroup2]"),
+		},
+		"only tls 1.3 groups with min version 1.2": {
+			// warns, does not fail: TLS 1.3 clients can still connect
+			groups:   []string{"X25519MLKEM768"},
+			expected: nil,
+		},
+	}
+
+	for desc, tc := range tcs {
+		o := NewProxyRunOptions()
+		o.ServerCaCert = tempFile.Name()
+		o.Mode = "grpc"
+		o.TLSGroups = tc.groups
+
+		err := o.Validate()
+		if tc.expected == nil {
+			if err != nil {
+				t.Errorf("[%s] unexpected error: %v", desc, err)
+			}
+			continue
+		}
+		if err == nil || err.Error() != tc.expected.Error() {
+			t.Errorf("[%s] expected error %v, got %v", desc, tc.expected, err)
+		}
+	}
+}
+
+// TestTLSGroupsFlag verifies the comma-separated parsing of --tls-groups.
+func TestTLSGroupsFlag(t *testing.T) {
+	tempFile, err := os.CreateTemp("", "server-ca-cert")
+	if err != nil {
+		t.Fatalf("failed to create temp file: %v", err)
+	}
+	defer os.Remove(tempFile.Name())
+	tempFile.Close()
+
+	o := NewProxyRunOptions()
+	o.ServerCaCert = tempFile.Name()
+	o.Mode = "grpc"
+
+	flags := o.Flags()
+	if err := flags.Set("tls-groups", "x25519,secp256r1"); err != nil {
+		t.Fatalf("failed to set --tls-groups: %v", err)
+	}
+	assert.Equal(t, []string{"x25519", "secp256r1"}, o.TLSGroups, "--tls-groups should be split on commas")
+	if err := o.Validate(); err != nil {
+		t.Errorf("unexpected validation error: %v", err)
+	}
+
+	// An explicitly empty --tls-groups must produce an empty list, which
+	// means Go's default group selection and must not fail validation.
+	o = NewProxyRunOptions()
+	o.ServerCaCert = tempFile.Name()
+	o.Mode = "grpc"
+	if err := o.Flags().Set("tls-groups", ""); err != nil {
+		t.Fatalf("failed to set --tls-groups to an empty value: %v", err)
+	}
+	assert.Empty(t, o.TLSGroups, "an empty --tls-groups value should produce an empty list")
+	if err := o.Validate(); err != nil {
+		t.Errorf("unexpected validation error for an empty --tls-groups: %v", err)
 	}
 }
