@@ -92,28 +92,6 @@ func (e *endpointConn) sendViaDataChannel(msg []byte) {
 	}
 }
 
-// sendViaSendChannel returns false if stopCh closes before msg is sent.
-func (e *endpointConn) sendViaSendChannel(msg []byte, stopCh <-chan struct{}) bool {
-	select {
-	case e.sendCh <- msg:
-		return true
-	case <-stopCh:
-		return false
-	default:
-	}
-
-	klog.V(2).InfoS("Send channel on agent is full", "connectionID", e.connID)
-	blocked := metrics.Metrics.BlockedSendChannels()
-	blocked.Inc()
-	defer blocked.Dec()
-	select {
-	case e.sendCh <- msg:
-		return true
-	case <-stopCh:
-		return false
-	}
-}
-
 type connectionManager struct {
 	mu          sync.RWMutex
 	connections map[int64]*endpointConn
@@ -570,7 +548,7 @@ func (a *Client) Serve() {
 			if ok {
 				start := time.Now()
 				eConn.sendViaDataChannel(data.Data)
-				metrics.Metrics.ObserveDataChannelSendLatency(time.Since(start))
+				metrics.Metrics.ObserveDataChannelEnqueueDuration(time.Since(start))
 			} else {
 				klog.V(2).InfoS("received DATA for unrecognized connection", "connectionID", data.ConnectID)
 				a.Send(&client.Packet{
@@ -666,9 +644,20 @@ func (a *Client) remoteToSendChannel(connID int64, eConn *endpointConn) {
 		data := make([]byte, n)
 		copy(data, buf[:n])
 
-		if !eConn.sendViaSendChannel(data, a.stopCh) {
+		start := time.Now()
+		select {
+		case eConn.sendCh <- data:
+		case <-a.stopCh:
 			return
+		default:
+			klog.V(2).InfoS("Send channel on agent is full", "connectionID", connID)
+			select {
+			case eConn.sendCh <- data:
+			case <-a.stopCh:
+				return
+			}
 		}
+		metrics.Metrics.ObserveSendChannelEnqueueDuration(time.Since(start))
 	}
 }
 

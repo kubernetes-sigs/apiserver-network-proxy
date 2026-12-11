@@ -148,7 +148,8 @@ func TestServeData_HTTP(t *testing.T) {
 
 	assertHistogramSampleCount(t, "konnectivity_network_proxy_agent_server_send_lock_wait_duration_seconds", 3)
 	assertHistogramSampleCount(t, "konnectivity_network_proxy_agent_server_send_duration_seconds", 3)
-	assertHistogramSampleCount(t, "konnectivity_network_proxy_agent_data_channel_send_duration_seconds", 1)
+	assertHistogramSampleCount(t, "konnectivity_network_proxy_agent_data_channel_enqueue_duration_seconds", 1)
+	assertHistogramSampleCount(t, "konnectivity_network_proxy_agent_send_channel_enqueue_duration_seconds", 1)
 }
 
 // assertHistogramSampleCount is copied from pkg/server/server_test.go.
@@ -190,30 +191,6 @@ func TestBlockedDataChannels(t *testing.T) {
 	waitForBlocked(t, gauge)
 
 	<-e.dataCh
-	<-done
-	if got := promtest.ToFloat64(gauge); got != 0 {
-		t.Errorf("expected 0 blocked after the send returned; got %v", got)
-	}
-}
-
-func TestBlockedSendChannels(t *testing.T) {
-	metrics.Metrics.Reset()
-	e := &endpointConn{sendCh: make(chan []byte, 1)}
-	gauge := metrics.Metrics.BlockedSendChannels()
-
-	e.sendViaSendChannel(nil, nil)
-	if got := promtest.ToFloat64(gauge); got != 0 {
-		t.Fatalf("expected 0 blocked after a send that did not block; got %v", got)
-	}
-
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		e.sendViaSendChannel(nil, nil)
-	}()
-	waitForBlocked(t, gauge)
-
-	<-e.sendCh
 	<-done
 	if got := promtest.ToFloat64(gauge); got != 0 {
 		t.Errorf("expected 0 blocked after the send returned; got %v", got)

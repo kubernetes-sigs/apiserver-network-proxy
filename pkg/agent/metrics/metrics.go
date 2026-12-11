@@ -63,9 +63,9 @@ type AgentMetrics struct {
 	endpointConnections       *prometheus.GaugeVec
 	serverSendLockWait        *prometheus.HistogramVec
 	serverSendLatencies       *prometheus.HistogramVec
-	dataChannelSendLatencies  *prometheus.HistogramVec
+	dataChEnqueueDurations    *prometheus.HistogramVec
+	sendChEnqueueDurations    *prometheus.HistogramVec
 	blockedDataChannels       *prometheus.GaugeVec
-	blockedSendChannels       *prometheus.GaugeVec
 	streamPackets             *prometheus.CounterVec
 	streamErrors              *prometheus.CounterVec
 	leaseLists                *prometheus.CounterVec
@@ -169,12 +169,22 @@ func newAgentMetrics() *AgentMetrics {
 		},
 		[]string{},
 	)
-	dataChannelSendLatencies := prometheus.NewHistogramVec(
+	dataChEnqueueDurations := prometheus.NewHistogramVec(
 		prometheus.HistogramOpts{
 			Namespace: Namespace,
 			Subsystem: Subsystem,
-			Name:      "data_channel_send_duration_seconds",
-			Help:      "Time in seconds to send a DATA packet from the proxy server to the data channel of its endpoint connection.",
+			Name:      "data_channel_enqueue_duration_seconds",
+			Help:      "Time in seconds to enqueue DATA from the proxy server onto the endpoint connection's data channel.",
+			Buckets:   sendDurationBuckets,
+		},
+		[]string{},
+	)
+	sendChEnqueueDurations := prometheus.NewHistogramVec(
+		prometheus.HistogramOpts{
+			Namespace: Namespace,
+			Subsystem: Subsystem,
+			Name:      "send_channel_enqueue_duration_seconds",
+			Help:      "Time in seconds to enqueue data read from an endpoint connection onto its send channel.",
 			Buckets:   sendDurationBuckets,
 		},
 		[]string{},
@@ -185,15 +195,6 @@ func newAgentMetrics() *AgentMetrics {
 			Subsystem: Subsystem,
 			Name:      "blocked_data_channels",
 			Help:      "Number of proxy server connections currently blocked sending to a full data channel.",
-		},
-		[]string{},
-	)
-	blockedSendChannels := prometheus.NewGaugeVec(
-		prometheus.GaugeOpts{
-			Namespace: Namespace,
-			Subsystem: Subsystem,
-			Name:      "blocked_send_channels",
-			Help:      "Number of endpoint connections currently blocked sending to a full send channel.",
 		},
 		[]string{},
 	)
@@ -259,9 +260,9 @@ func newAgentMetrics() *AgentMetrics {
 	prometheus.MustRegister(endpointConnections)
 	prometheus.MustRegister(serverSendLockWait)
 	prometheus.MustRegister(serverSendLatencies)
-	prometheus.MustRegister(dataChannelSendLatencies)
+	prometheus.MustRegister(dataChEnqueueDurations)
+	prometheus.MustRegister(sendChEnqueueDurations)
 	prometheus.MustRegister(blockedDataChannels)
-	prometheus.MustRegister(blockedSendChannels)
 	prometheus.MustRegister(streamPackets)
 	prometheus.MustRegister(streamErrors)
 	prometheus.MustRegister(serverCount)
@@ -278,9 +279,9 @@ func newAgentMetrics() *AgentMetrics {
 		endpointConnections:       endpointConnections,
 		serverSendLockWait:        serverSendLockWait,
 		serverSendLatencies:       serverSendLatencies,
-		dataChannelSendLatencies:  dataChannelSendLatencies,
+		dataChEnqueueDurations:    dataChEnqueueDurations,
+		sendChEnqueueDurations:    sendChEnqueueDurations,
 		blockedDataChannels:       blockedDataChannels,
-		blockedSendChannels:       blockedSendChannels,
 		streamPackets:             streamPackets,
 		streamErrors:              streamErrors,
 		serverCount:               serverCount,
@@ -304,9 +305,9 @@ func (a *AgentMetrics) Reset() {
 	a.endpointConnections.Reset()
 	a.serverSendLockWait.Reset()
 	a.serverSendLatencies.Reset()
-	a.dataChannelSendLatencies.Reset()
+	a.dataChEnqueueDurations.Reset()
+	a.sendChEnqueueDurations.Reset()
 	a.blockedDataChannels.Reset()
-	a.blockedSendChannels.Reset()
 	a.streamPackets.Reset()
 	a.streamErrors.Reset()
 	a.leaseLists.Reset()
@@ -357,22 +358,22 @@ func (a *AgentMetrics) ObserveServerSendLatency(elapsed time.Duration) {
 	a.serverSendLatencies.WithLabelValues().Observe(elapsed.Seconds())
 }
 
-// ObserveDataChannelSendLatency records how long it takes to send a DATA
-// packet from the proxy server to the data channel of its endpoint connection.
-func (a *AgentMetrics) ObserveDataChannelSendLatency(elapsed time.Duration) {
-	a.dataChannelSendLatencies.WithLabelValues().Observe(elapsed.Seconds())
+// ObserveDataChannelEnqueueDuration records how long it takes to enqueue DATA
+// from the proxy server onto the endpoint connection's data channel.
+func (a *AgentMetrics) ObserveDataChannelEnqueueDuration(elapsed time.Duration) {
+	a.dataChEnqueueDurations.WithLabelValues().Observe(elapsed.Seconds())
+}
+
+// ObserveSendChannelEnqueueDuration records how long it takes to enqueue data
+// read from an endpoint connection onto its send channel.
+func (a *AgentMetrics) ObserveSendChannelEnqueueDuration(elapsed time.Duration) {
+	a.sendChEnqueueDurations.WithLabelValues().Observe(elapsed.Seconds())
 }
 
 // BlockedDataChannels returns the number of proxy server connections
 // currently blocked sending to a full data channel.
 func (a *AgentMetrics) BlockedDataChannels() prometheus.Gauge {
 	return a.blockedDataChannels.WithLabelValues()
-}
-
-// BlockedSendChannels returns the number of endpoint connections currently
-// blocked sending to a full send channel.
-func (a *AgentMetrics) BlockedSendChannels() prometheus.Gauge {
-	return a.blockedSendChannels.WithLabelValues()
 }
 
 // ObserveDialFailure records a remote endpoint dial failure.
