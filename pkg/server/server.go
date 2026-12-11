@@ -788,6 +788,7 @@ func (s *ProxyServer) readFrontendToChannel(frontend *Frontend, userAgent []stri
 			return
 		}
 
+		start := time.Now()
 		select {
 		case recvCh <- in: // Send didn't block, carry on.
 		default: // Send blocked; record it and try again.
@@ -797,6 +798,7 @@ func (s *ProxyServer) readFrontendToChannel(frontend *Frontend, userAgent []stri
 			recvCh <- in
 			fullRecvChannelMetric.Dec()
 		}
+		metrics.Metrics.ObserveFrontendEnqueueDuration(time.Since(start))
 	}
 }
 
