@@ -81,13 +81,6 @@ type GrpcProxyAgentOptions struct {
 	// file contains service account authorization token for enabling proxy-server token based authorization
 	ServiceAccountTokenPath string
 
-	// This warns if we attempt to push onto a "full" transfer channel.
-	// However checking that the transfer channel is full is not safe.
-	// It violates our race condition checking. Adding locks around a potentially
-	// blocking call has its own problems, so it cannot easily be made race condition safe.
-	// The check is an "unlocked" read but is still use at your own peril.
-	WarnOnChannelLimit bool
-
 	SyncForever    bool
 	XfrChannelSize int
 
@@ -119,7 +112,6 @@ func (o *GrpcProxyAgentOptions) ClientSetConfig(dialOptions ...grpc.DialOption) 
 		ConnectTimeout:          o.ConnectTimeout,
 		DialOptions:             dialOptions,
 		ServiceAccountTokenPath: o.ServiceAccountTokenPath,
-		WarnOnChannelLimit:      o.WarnOnChannelLimit,
 		SyncForever:             o.SyncForever,
 		CountServerLeases:       o.CountServerLeases,
 		XfrChannelSize:          o.XfrChannelSize,
@@ -151,7 +143,8 @@ func (o *GrpcProxyAgentOptions) Flags() *pflag.FlagSet {
 	flags.DurationVar(&o.ConnectTimeout, "connect-timeout", o.ConnectTimeout, "Time the agent waits for the proxy server to send its headers after opening a stream. This includes the server authenticating the agent, but not dialing. 0 means no limit.")
 	flags.StringVar(&o.ServiceAccountTokenPath, "service-account-token-path", o.ServiceAccountTokenPath, "If non-empty proxy agent uses this token to prove its identity to the proxy server.")
 	flags.StringVar(&o.AgentIdentifiers, "agent-identifiers", o.AgentIdentifiers, "Identifiers of the agent that will be used by the server when choosing agent. N.B. the list of identifiers must be in URL encoded format. e.g.,host=localhost&host=node1.mydomain.com&cidr=127.0.0.1/16&ipv4=1.2.3.4&ipv4=5.6.7.8&ipv6=:::::&default-route=true")
-	flags.BoolVar(&o.WarnOnChannelLimit, "warn-on-channel-limit", o.WarnOnChannelLimit, "Turns on a warning if the system is going to push to a full channel. The check involves an unsafe read.")
+	flags.Bool("warn-on-channel-limit", true, "This behavior is now thread safe and always on. This flag will be removed in a future release.")
+	flags.MarkDeprecated("warn-on-channel-limit", "This behavior is now thread safe and always on. This flag will be removed in a future release.")
 	flags.BoolVar(&o.SyncForever, "sync-forever", o.SyncForever, "If true, the agent continues syncing, in order to support server count changes. With --count-server-leases the agent stops dialing while it is connected to every server in the lease count.")
 	flags.IntVar(&o.XfrChannelSize, "xfr-channel-size", 150, "Set the size of the channel for transferring data between the agent and the proxy server.")
 	flags.BoolVar(&o.CountServerLeases, "count-server-leases", o.CountServerLeases, "Enables lease counting system to determine the number of proxy servers to connect to.")
@@ -189,7 +182,6 @@ func (o *GrpcProxyAgentOptions) Print() {
 	klog.V(1).Infof("ConnectTimeout set to %v.\n", o.ConnectTimeout)
 	klog.V(1).Infof("ServiceAccountTokenPath set to %q.\n", o.ServiceAccountTokenPath)
 	klog.V(1).Infof("AgentIdentifiers set to %s.\n", util.PrettyPrintURL(o.AgentIdentifiers))
-	klog.V(1).Infof("WarnOnChannelLimit set to %t.\n", o.WarnOnChannelLimit)
 	klog.V(1).Infof("SyncForever set to %v.\n", o.SyncForever)
 	klog.V(1).Infof("CountServerLeases set to %v.\n", o.CountServerLeases)
 	klog.V(1).Infof("LeaseNamespace set to %s.\n", o.LeaseNamespace)
@@ -309,7 +301,6 @@ func NewGrpcProxyAgentOptions() *GrpcProxyAgentOptions {
 		KeepaliveTimeout:          20 * time.Second,
 		ConnectTimeout:            0,
 		ServiceAccountTokenPath:   "",
-		WarnOnChannelLimit:        false,
 		SyncForever:               false,
 		XfrChannelSize:            150,
 		CountServerLeases:         false,

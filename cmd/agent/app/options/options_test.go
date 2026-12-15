@@ -50,7 +50,6 @@ func TestDefaultServerOptions(t *testing.T) {
 	assertDefaultValue(t, "KeepaliveTimeout", defaultAgentOptions.KeepaliveTimeout, 20*time.Second)
 	assertDefaultValue(t, "ConnectTimeout", defaultAgentOptions.ConnectTimeout, time.Duration(0))
 	assertDefaultValue(t, "ServiceAccountTokenPath", defaultAgentOptions.ServiceAccountTokenPath, "")
-	assertDefaultValue(t, "WarnOnChannelLimit", defaultAgentOptions.WarnOnChannelLimit, false)
 	assertDefaultValue(t, "SyncForever", defaultAgentOptions.SyncForever, false)
 	assertDefaultValue(t, "XfrChannelSize", defaultAgentOptions.XfrChannelSize, 150)
 	assertDefaultValue(t, "CountServerLeases", defaultAgentOptions.CountServerLeases, false)

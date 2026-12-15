@@ -67,7 +67,6 @@ type endpointConn struct {
 	sendDone chan struct{}
 
 	cleanOnce sync.Once
-	warnChLim bool
 }
 
 func (e *endpointConn) cleanup() {
@@ -81,11 +80,16 @@ func (e *endpointConn) sendViaDataChannel(msg []byte) {
 			klog.InfoS("Recovered from attempt to write to closed channel")
 		}
 	}()
-	if e.warnChLim && len(e.dataCh) >= cap(e.dataCh) {
-		klog.V(2).InfoS("Data channel on agent is full", "connectionID", e.connID)
-	}
 
-	e.dataCh <- msg
+	select {
+	case e.dataCh <- msg:
+	default:
+		klog.V(2).InfoS("Data channel on agent is full", "connectionID", e.connID)
+		blocked := metrics.Metrics.BlockedDataChannels()
+		blocked.Inc()
+		defer blocked.Dec()
+		e.dataCh <- msg
+	}
 }
 
 type connectionManager struct {
@@ -163,8 +167,6 @@ type Client struct {
 	// token's value is auto-rotated by kubernetes, based on projected volume configuration.
 	serviceAccountTokenPath string
 
-	warnOnChannelLimit bool
-
 	// connectTimeout bounds how long Connect waits for the proxy server
 	// headers. Zero means no limit.
 	connectTimeout time.Duration
@@ -182,7 +184,6 @@ func newAgentClient(address, agentID, agentIdentifiers string, cs *ClientSet, op
 		stopCh:                  make(chan struct{}),
 		serviceAccountTokenPath: cs.serviceAccountTokenPath,
 		connManager:             newConnectionManager(),
-		warnOnChannelLimit:      cs.warnOnChannelLimit,
 		connectTimeout:          cs.connectTimeout,
 	}
 	serverCount, err := a.Connect()
@@ -256,12 +257,16 @@ func (a *Client) Close() {
 }
 
 func (a *Client) Send(pkt *client.Packet) error {
+	lockStart := time.Now()
 	a.sendLock.Lock()
 	defer a.sendLock.Unlock()
+	metrics.Metrics.ObserveServerSendLockWait(time.Since(lockStart))
 
 	const segment = commonmetrics.SegmentFromAgent
 	metrics.Metrics.ObservePacket(segment, pkt.Type)
+	sendStart := time.Now()
 	err := a.stream.Send(pkt)
+	metrics.Metrics.ObserveServerSendLatency(time.Since(sendStart))
 	if err != nil && err != io.EOF {
 		metrics.Metrics.ObserveServerFailureDeprecated(metrics.DirectionToServer)
 		metrics.Metrics.ObserveStreamError(segment, err, pkt.Type)
@@ -411,12 +416,11 @@ func (a *Client) Serve() {
 			sendCh := make(chan []byte, a.cs.xfrChannelSize)
 			sendDone := make(chan struct{})
 			eConn := &endpointConn{
-				connID:    connID,
-				dataCh:    dataCh,
-				dialDone:  dialDone,
-				sendCh:    sendCh,
-				sendDone:  sendDone,
-				warnChLim: a.warnOnChannelLimit,
+				connID:   connID,
+				dataCh:   dataCh,
+				dialDone: dialDone,
+				sendCh:   sendCh,
+				sendDone: sendDone,
 			}
 			eConn.cleanFunc = func() {
 				// block on purpose
@@ -542,7 +546,9 @@ func (a *Client) Serve() {
 
 			eConn, ok := a.connManager.Get(data.ConnectID)
 			if ok {
+				start := time.Now()
 				eConn.sendViaDataChannel(data.Data)
+				metrics.Metrics.ObserveDataChannelEnqueueDuration(time.Since(start))
 			} else {
 				klog.V(2).InfoS("received DATA for unrecognized connection", "connectionID", data.ConnectID)
 				a.Send(&client.Packet{
@@ -638,14 +644,20 @@ func (a *Client) remoteToSendChannel(connID int64, eConn *endpointConn) {
 		data := make([]byte, n)
 		copy(data, buf[:n])
 
-		if eConn.warnChLim && len(eConn.sendCh) >= cap(eConn.sendCh) {
-			klog.V(2).InfoS("Send channel on agent is full", "connectionID", eConn.connID)
-		}
+		start := time.Now()
 		select {
 		case eConn.sendCh <- data:
 		case <-a.stopCh:
 			return
+		default:
+			klog.V(2).InfoS("Send channel on agent is full", "connectionID", connID)
+			select {
+			case eConn.sendCh <- data:
+			case <-a.stopCh:
+				return
+			}
 		}
+		metrics.Metrics.ObserveSendChannelEnqueueDuration(time.Since(start))
 	}
 }
 
@@ -726,10 +738,11 @@ func (a *Client) dataChannelToRemote(connID int64, eConn *endpointConn) {
 
 	for d := range eConn.dataCh {
 		pos := 0
+		start := time.Now()
 		for {
 			n, err := eConn.conn.Write(d[pos:])
 			if err == nil {
-				klog.V(4).InfoS("write to remote", "connectionID", connID, "lastData", n, "dataSize", len(d))
+				klog.V(4).InfoS("write to remote", "connectionID", connID, "lastData", n, "dataSize", len(d), "writeDuration", time.Since(start))
 				break
 			} else if n > 0 {
 				// https://golang.org/pkg/io/#Writer specifies return non nil error if n < len(d)

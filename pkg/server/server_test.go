@@ -1358,6 +1358,25 @@ func TestBackendConnectionDurationMetric(t *testing.T) {
 	assertHistogramSampleCount(t, "konnectivity_network_proxy_server_backend_connection_duration_seconds", 1)
 }
 
+func TestBackendSendDurationMetrics(t *testing.T) {
+	metrics.Metrics.Reset()
+	ctrl := gomock.NewController(t)
+	agentConn := prepareAgentConn(ctrl, nil)
+	backend, err := NewBackend(agentConn)
+	if err != nil {
+		t.Fatalf("NewBackend: %v", err)
+	}
+	pkt := dataPkt(1, []byte("hello"))
+	agentConn.EXPECT().Send(pkt).Return(nil)
+
+	if err := backend.Send(pkt); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+
+	assertHistogramSampleCount(t, "konnectivity_network_proxy_server_backend_send_lock_wait_duration_seconds", 1)
+	assertHistogramSampleCount(t, "konnectivity_network_proxy_server_backend_send_duration_seconds", 1)
+}
+
 func assertConnectionDurationCount(t *testing.T, want uint64) {
 	t.Helper()
 	assertHistogramSampleCount(t, "konnectivity_network_proxy_server_connection_duration_seconds", want)
@@ -1580,6 +1599,7 @@ func TestServerProxyNoBackend(t *testing.T) {
 }
 
 func TestServerProxyNormalClose(t *testing.T) {
+	metrics.Metrics.Reset()
 	validate := func(frontendConn, agentConn *agentmock.MockAgentService_ConnectServer[client.Packet, client.Packet]) {
 		const dialID = 111
 		const connectID = 123456
@@ -1602,6 +1622,7 @@ func TestServerProxyNormalClose(t *testing.T) {
 		)
 	}
 	baseServerProxyTestWithBackend(t, validate)
+	assertHistogramSampleCount(t, "konnectivity_network_proxy_server_frontend_receive_channel_enqueue_duration_seconds", 3)
 }
 
 func TestServerProxyFrontendCloseUpdatesEstablishedMetrics(t *testing.T) {

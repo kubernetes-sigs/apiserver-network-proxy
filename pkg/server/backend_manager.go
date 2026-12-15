@@ -183,7 +183,10 @@ func (b *Backend) SendContext(ctx context.Context, p *client.Packet) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := b.lockSend(ctx); err != nil {
+	lockStart := time.Now()
+	err := b.lockSend(ctx)
+	metrics.Metrics.ObserveBackendSendLockWait(time.Since(lockStart))
+	if err != nil {
 		return err
 	}
 	defer b.unlockSend()
@@ -194,7 +197,9 @@ func (b *Backend) SendContext(ctx context.Context, p *client.Packet) error {
 
 	const segment = commonmetrics.SegmentToAgent
 	metrics.Metrics.ObservePacket(segment, p.Type)
-	err := b.conn.Send(p)
+	sendStart := time.Now()
+	err = b.conn.Send(p)
+	metrics.Metrics.ObserveBackendSendLatency(time.Since(sendStart))
 	if err != nil && err != io.EOF {
 		metrics.Metrics.ObserveStreamError(segment, err, p.Type)
 	}
