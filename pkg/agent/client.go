@@ -565,7 +565,13 @@ func (a *Client) Serve() {
 
 			eConn, ok := a.connManager.Get(connID)
 			if ok {
-				eConn.cleanup()
+				// cleanup blocks until the dial has completed and all pending
+				// packets for this connection have been flushed to the proxy
+				// server. Run it on its own goroutine so that a single slow
+				// connection cannot stall the Serve loop, which is shared by
+				// every connection multiplexed over this stream. cleanup is
+				// guarded by cleanOnce, so concurrent invocations are safe.
+				go eConn.cleanup()
 			} else {
 				klog.V(4).InfoS("Failed to find connection context for close", "connectionID", connID)
 				resp := &client.Packet{

@@ -232,6 +232,70 @@ func TestClose_Client(t *testing.T) {
 
 }
 
+// TestClose_SlowCleanupDoesNotBlockServe verifies that a CLOSE_REQ for a
+// connection whose cleanup blocks does not stall the Serve loop for other
+// connections multiplexed over the same stream.
+func TestClose_SlowCleanupDoesNotBlockServe(t *testing.T) {
+	var stream agent.AgentService_ConnectClient
+	stopCh := make(chan struct{})
+	cs := &ClientSet{
+		clients: make(map[string]*Client),
+		stopCh:  stopCh,
+	}
+	testClient := &Client{
+		connManager: newConnectionManager(),
+		stopCh:      stopCh,
+		cs:          cs,
+	}
+	testClient.stream, stream = pipe()
+
+	// Register a connection whose cleanup blocks until released.
+	const slowConnID = 1
+	cleanupStarted := make(chan struct{})
+	releaseCleanup := make(chan struct{})
+	slowConn := &endpointConn{connID: slowConnID}
+	slowConn.cleanFunc = func() {
+		close(cleanupStarted)
+		<-releaseCleanup
+		testClient.connManager.Delete(slowConnID)
+	}
+	testClient.connManager.Add(slowConnID, slowConn)
+	defer close(releaseCleanup)
+
+	go testClient.Serve()
+	defer close(stopCh)
+
+	if err := stream.Send(newClosePacket(slowConnID)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-cleanupStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for cleanup to start")
+	}
+
+	// While cleanup of slowConnID is still blocked, the Serve loop must keep
+	// processing packets for other connections.
+	const otherConnID = 2
+	if err := stream.Send(newClosePacket(otherConnID)); err != nil {
+		t.Fatal(err)
+	}
+	pkt, err := stream.Recv()
+	if err != nil {
+		t.Fatalf("Serve loop blocked by slow cleanup: %v", err)
+	}
+	if pkt.Type != client.PacketType_CLOSE_RSP {
+		t.Fatalf("expect PacketType_CLOSE_RSP; got %v", pkt.Type)
+	}
+	closeRsp := pkt.Payload.(*client.Packet_CloseResponse).CloseResponse
+	if closeRsp.ConnectID != otherConnID {
+		t.Errorf("expect connID=%d; got %d", otherConnID, closeRsp.ConnectID)
+	}
+	if closeRsp.Error != "Unknown connectID" {
+		t.Errorf("expect Unknown connectID; got %q", closeRsp.Error)
+	}
+}
+
 func TestConnectionMismatch(t *testing.T) {
 	var stream agent.AgentService_ConnectClient
 	stopCh := make(chan struct{})
