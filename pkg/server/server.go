@@ -1221,7 +1221,7 @@ func (s *ProxyServer) serveRecvBackend(backend *Backend, agentID string, recvCh 
 					// frontend processing, and frontend shutdown) can block if backend packet sending
 					// is stalled. Follow-up work may decouple cleanup sending to prevent cleanup-related
 					// head-of-line blocking across these paths.
-					s.sendBackendClose(backend, resp.ConnectID, resp.Random, "unknown dial id")
+					s.queueBackendClose(backend, resp.ConnectID, resp.Random, "unknown dial id")
 				}
 			} else {
 				if resp.Error != "" {
@@ -1256,7 +1256,7 @@ func (s *ProxyServer) serveRecvBackend(backend *Backend, agentID string, recvCh 
 					if s.removeEstablished(agentID, resp.ConnectID) != nil {
 						metrics.Metrics.ObserveEstablishedConnectionsClosed(metrics.ConnectionClosedSendResponse, 1)
 					}
-					s.sendBackendClose(backend, resp.ConnectID, resp.Random, "dial error")
+					s.queueBackendClose(backend, resp.ConnectID, resp.Random, "dial error")
 					break
 				}
 				now := time.Now()
@@ -1305,7 +1305,7 @@ func (s *ProxyServer) serveRecvBackend(backend *Backend, agentID string, recvCh 
 			frontend, err := s.getFrontend(agentID, resp.ConnectID)
 			if err != nil {
 				klog.V(2).InfoS("could not get frontend client; closing connection", "agentID", agentID, "connectionID", resp.ConnectID, "error", err)
-				s.sendBackendClose(backend, resp.ConnectID, 0, "missing frontend")
+				s.queueBackendClose(backend, resp.ConnectID, 0, "missing frontend")
 				break
 			}
 			if err := frontend.send(pkt); err != nil {
@@ -1370,6 +1370,15 @@ func (s *ProxyServer) sendBackendClose(backend *Backend, connectID int64, random
 	if err := backend.Send(pkt); err != nil {
 		klog.V(5).ErrorS(err, "Failed to send close to agent", "closeReason", reason, "dialID", random, "agentID", agentID, "connectionID", connectID)
 	}
+}
+
+// queueBackendClose is sendBackendClose for serveRecvBackend, which must not
+// block on sending to the agent: while it is not reading from the agent, an
+// agent waiting for it to read may stop reading in turn, and then neither side
+// makes progress.
+func (s *ProxyServer) queueBackendClose(backend *Backend, connectID int64, random int64, reason string) {
+	klog.V(5).InfoS("Queueing close to agent", "closeReason", reason, "dialID", random, "agentID", backend.GetAgentID(), "connectionID", connectID)
+	backend.queueSend(newCloseRequestPacket(connectID))
 }
 
 func (s *ProxyServer) sendBackendDialClose(backend *Backend, random int64, reason string) {

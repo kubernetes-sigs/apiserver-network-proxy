@@ -168,6 +168,11 @@ type Client struct {
 	// connectTimeout bounds how long Connect waits for the proxy server
 	// headers. Zero means no limit.
 	connectTimeout time.Duration
+
+	// queueMu guards queued and queueSending; see queueSend.
+	queueMu      sync.Mutex
+	queued       []*client.Packet
+	queueSending bool
 }
 
 func newAgentClient(address, agentID, agentIdentifiers string, cs *ClientSet, opts ...grpc.DialOption) (*Client, int, error) {
@@ -270,6 +275,41 @@ func (a *Client) Send(pkt *client.Packet) error {
 		}
 	}
 	return err
+}
+
+// queueSend sends pkt to the server without waiting for the send to complete.
+// Serve uses it so that the receive loop never waits on the send side of the
+// stream: the server may itself be blocked sending to this agent, and if Serve
+// stopped reading, neither side would make progress. Queued packets are sent
+// in order by at most one goroutine.
+func (a *Client) queueSend(pkt *client.Packet) {
+	a.queueMu.Lock()
+	defer a.queueMu.Unlock()
+	a.queued = append(a.queued, pkt)
+	if !a.queueSending {
+		a.queueSending = true
+		go a.sendQueued()
+	}
+}
+
+func (a *Client) sendQueued() {
+	for {
+		a.queueMu.Lock()
+		if len(a.queued) == 0 {
+			a.queued = nil
+			a.queueSending = false
+			a.queueMu.Unlock()
+			return
+		}
+		pkt := a.queued[0]
+		a.queued[0] = nil
+		a.queued = a.queued[1:]
+		a.queueMu.Unlock()
+
+		if err := a.Send(pkt); err != nil {
+			klog.V(5).ErrorS(err, "could not send queued packet", "type", pkt.Type, "serverID", a.serverID, "agentID", a.agentID)
+		}
+	}
 }
 
 func (a *Client) Recv() (*client.Packet, error) {
@@ -545,7 +585,7 @@ func (a *Client) Serve() {
 				eConn.sendViaDataChannel(data.Data)
 			} else {
 				klog.V(2).InfoS("received DATA for unrecognized connection", "connectionID", data.ConnectID)
-				a.Send(&client.Packet{
+				a.queueSend(&client.Packet{
 					Type: client.PacketType_CLOSE_RSP,
 					Payload: &client.Packet_CloseResponse{
 						CloseResponse: &client.CloseResponse{
@@ -565,7 +605,10 @@ func (a *Client) Serve() {
 
 			eConn, ok := a.connManager.Get(connID)
 			if ok {
-				eConn.cleanup()
+				// cleanup waits for sendChannelToProxy to exit and then sends
+				// CLOSE_RSP, so it can block for as long as the server is not
+				// reading. Run it apart from the receive loop.
+				go eConn.cleanup()
 			} else {
 				klog.V(4).InfoS("Failed to find connection context for close", "connectionID", connID)
 				resp := &client.Packet{
@@ -574,10 +617,7 @@ func (a *Client) Serve() {
 				}
 				resp.GetCloseResponse().ConnectID = connID
 				resp.GetCloseResponse().Error = "Unknown connectID"
-				if err := a.Send(resp); err != nil {
-					klog.ErrorS(err, "could not send CLOSE_RSP", err, "connectionID", connID)
-					continue
-				}
+				a.queueSend(resp)
 			}
 
 		default:
