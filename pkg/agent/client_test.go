@@ -232,6 +232,108 @@ func TestClose_Client(t *testing.T) {
 
 }
 
+// While the server is not reading from the agent, Serve must keep reading
+// from the server. Otherwise a server waiting to send to the agent and the
+// agent waiting to send to the server would wait for each other forever.
+func TestServe_KeepsReadingWhileSendBlocked(t *testing.T) {
+	stopCh := make(chan struct{})
+	cs := &ClientSet{
+		clients: make(map[string]*Client),
+		stopCh:  stopCh,
+	}
+	testClient := &Client{
+		connManager: newConnectionManager(),
+		stopCh:      stopCh,
+		cs:          cs,
+	}
+	agentStream, stream := pipe()
+	testClient.stream = agentStream
+
+	go testClient.Serve()
+	defer close(stopCh)
+
+	// A remote endpoint that accepts connections and holds them open.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+		}
+	}()
+
+	if err := stream.Send(newDialPacket("tcp", ln.Addr().String(), 111)); err != nil {
+		t.Fatal(err)
+	}
+	pkt, err := stream.Recv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pkt.Type != client.PacketType_DIAL_RSP {
+		t.Fatalf("expect PacketType_DIAL_RSP; got %v", pkt.Type)
+	}
+	connID := pkt.GetDialResponse().ConnectID
+
+	// Stop reading, as a server blocked elsewhere would, and dial until the
+	// agent's sends back up and one is blocked holding the send lock.
+	for i := int64(0); i <= int64(cap(agentStream.w)); i++ {
+		if err := stream.Send(newDialPacket("tcp", ln.Addr().String(), 200+i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := wait.PollImmediate(10*time.Millisecond, 5*time.Second, func() (bool, error) {
+		return len(agentStream.w) == cap(agentStream.w), nil
+	}); err != nil {
+		t.Fatal("agent sends did not back up")
+	}
+
+	// The server closes the connection, then keeps sending. Each of these
+	// sends needs the agent to keep reading.
+	sent := make(chan error, 1)
+	go func() {
+		for _, p := range []*client.Packet{
+			newClosePacket(connID),
+			newClosePacket(1001),
+			newDataPacket(1002, []byte("x")),
+			newClosePacket(1003),
+			newDataPacket(1004, []byte("x")),
+		} {
+			if err := stream.Send(p); err != nil {
+				sent <- err
+				return
+			}
+		}
+		sent <- nil
+	}()
+	select {
+	case err := <-sent:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("agent stopped reading from the server while its send was blocked")
+	}
+
+	// Once the server reads again, every close is answered.
+	want := map[int64]bool{connID: true, 1001: true, 1002: true, 1003: true, 1004: true}
+	for len(want) > 0 {
+		pkt, err := stream.Recv()
+		if err != nil {
+			t.Fatalf("waiting for CLOSE_RSP for %v: %v", want, err)
+		}
+		if pkt.Type == client.PacketType_CLOSE_RSP {
+			delete(want, pkt.GetCloseResponse().ConnectID)
+		}
+	}
+	waitForConnectionDeletion(t, testClient, connID)
+}
+
 func TestConnectionMismatch(t *testing.T) {
 	var stream agent.AgentService_ConnectClient
 	stopCh := make(chan struct{})

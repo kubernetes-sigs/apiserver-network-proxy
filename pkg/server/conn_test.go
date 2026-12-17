@@ -706,6 +706,41 @@ func TestBackendQueueSend(t *testing.T) {
 	}
 }
 
+// While sends to the agent are blocked, the server must keep reading from the
+// agent. The agent may be waiting for the server to read before it reads
+// again, and then neither would make progress.
+func TestServeRecvBackendKeepsReadingWhileSendBlocked(t *testing.T) {
+	server := newDialTestServer()
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseAll := func() { releaseOnce.Do(func() { close(release) }) }
+	a := newDialTestAgent(t, server, func(*client.Packet) { <-release })
+	defer releaseAll()
+
+	// Each DATA for an unknown connection makes the server close it on the
+	// agent. Send more than recvCh holds, so serveRecvBackend must keep up.
+	const packets = 30
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := int64(1); i <= packets; i++ {
+			a.data(i, "x")
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(dialTestTimeout):
+		t.Fatal("server stopped reading from the agent while its send was blocked")
+	}
+
+	releaseAll()
+	for i := int64(1); i <= packets; i++ {
+		if got := a.expectSent(client.PacketType_CLOSE_REQ).GetCloseRequest().ConnectID; got != i {
+			t.Fatalf("expected CLOSE_REQ for %d, got %d", i, got)
+		}
+	}
+}
+
 // Data from the agent is buffered up to a bound; beyond it, delivery waits
 // for the reader instead of growing the buffer without limit.
 func TestServerConnReceiveBufferIsBounded(t *testing.T) {
