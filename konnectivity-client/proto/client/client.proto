@@ -31,6 +31,7 @@ enum PacketType {
   DATA = 4;
   DIAL_CLS = 5;
   DRAIN = 6;
+  FLOW_CONTROL = 7;
 }
 
 message Packet {
@@ -44,6 +45,7 @@ message Packet {
     CloseResponse closeResponse = 6;
     CloseDial closeDial = 7;
     Drain drain = 8;
+    FlowControl flowControl = 9;
   }
 }
 
@@ -72,6 +74,8 @@ message DialResponse {
 message CloseRequest {
     // connectID of the stream to close
     int64 connectID = 1;
+    bool abort = 2;
+    optional uint64 finalOffset = 3;
 }
 
 message CloseResponse {
@@ -80,6 +84,8 @@ message CloseResponse {
 
     // connectID indicates the identifier of the connection
     int64 connectID = 2;
+    bool abort = 3;
+    optional uint64 finalOffset = 4;
 }
 
 message CloseDial {
@@ -101,4 +107,35 @@ message Data {
 
     // stream data
     bytes data = 3;
+    uint64 sequence = 4;
+    uint64 offset = 5;
+    // Slots borrowed beyond the private window on ConnectData.
+    uint32 sharedSlots = 6;
+}
+
+message Delivery {
+    int64 connectID = 1;
+    uint64 deliveredSlots = 2;
+    bool demoted = 3;
+    // A shrinking downstream socket queue shows progress but returns no slots.
+    uint64 drainSequence = 4;
+    // Maximum outstanding slots for this flow. Shared slots still require a tunnel grant.
+    uint64 windowSlots = 5;
+}
+
+message FlowControl {
+    enum Kind {
+        INVALID = 0;
+        READY = 1;
+        // Cumulative tunnel grants, idle returns and per-flow delivery.
+        DUAL_CREDIT = 2;
+    }
+    Kind kind = 1;
+    int64 connectID = 2;
+    uint64 grantTotal = 3;
+    repeated Delivery deliveries = 4;
+    uint64 returnedTotal = 5;
+    // Sender's timestamp, echoed by the peer without interpreting its clock.
+    uint64 sentAtUnixNano = 6;
+    uint64 echoSentAtUnixNano = 7;
 }
