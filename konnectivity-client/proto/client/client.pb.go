@@ -38,13 +38,14 @@ const (
 type PacketType int32
 
 const (
-	PacketType_DIAL_REQ  PacketType = 0
-	PacketType_DIAL_RSP  PacketType = 1
-	PacketType_CLOSE_REQ PacketType = 2
-	PacketType_CLOSE_RSP PacketType = 3
-	PacketType_DATA      PacketType = 4
-	PacketType_DIAL_CLS  PacketType = 5
-	PacketType_DRAIN     PacketType = 6
+	PacketType_DIAL_REQ     PacketType = 0
+	PacketType_DIAL_RSP     PacketType = 1
+	PacketType_CLOSE_REQ    PacketType = 2
+	PacketType_CLOSE_RSP    PacketType = 3
+	PacketType_DATA         PacketType = 4
+	PacketType_DIAL_CLS     PacketType = 5
+	PacketType_DRAIN        PacketType = 6
+	PacketType_FLOW_CONTROL PacketType = 7
 )
 
 // Enum value maps for PacketType.
@@ -57,15 +58,17 @@ var (
 		4: "DATA",
 		5: "DIAL_CLS",
 		6: "DRAIN",
+		7: "FLOW_CONTROL",
 	}
 	PacketType_value = map[string]int32{
-		"DIAL_REQ":  0,
-		"DIAL_RSP":  1,
-		"CLOSE_REQ": 2,
-		"CLOSE_RSP": 3,
-		"DATA":      4,
-		"DIAL_CLS":  5,
-		"DRAIN":     6,
+		"DIAL_REQ":     0,
+		"DIAL_RSP":     1,
+		"CLOSE_REQ":    2,
+		"CLOSE_RSP":    3,
+		"DATA":         4,
+		"DIAL_CLS":     5,
+		"DRAIN":        6,
+		"FLOW_CONTROL": 7,
 	}
 )
 
@@ -96,6 +99,56 @@ func (PacketType) EnumDescriptor() ([]byte, []int) {
 	return file_konnectivity_client_proto_client_client_proto_rawDescGZIP(), []int{0}
 }
 
+type FlowControl_Kind int32
+
+const (
+	FlowControl_INVALID FlowControl_Kind = 0
+	FlowControl_READY   FlowControl_Kind = 1
+	// Cumulative tunnel grants, idle returns and per-flow delivery.
+	FlowControl_DUAL_CREDIT FlowControl_Kind = 2
+)
+
+// Enum value maps for FlowControl_Kind.
+var (
+	FlowControl_Kind_name = map[int32]string{
+		0: "INVALID",
+		1: "READY",
+		2: "DUAL_CREDIT",
+	}
+	FlowControl_Kind_value = map[string]int32{
+		"INVALID":     0,
+		"READY":       1,
+		"DUAL_CREDIT": 2,
+	}
+)
+
+func (x FlowControl_Kind) Enum() *FlowControl_Kind {
+	p := new(FlowControl_Kind)
+	*p = x
+	return p
+}
+
+func (x FlowControl_Kind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (FlowControl_Kind) Descriptor() protoreflect.EnumDescriptor {
+	return file_konnectivity_client_proto_client_client_proto_enumTypes[1].Descriptor()
+}
+
+func (FlowControl_Kind) Type() protoreflect.EnumType {
+	return &file_konnectivity_client_proto_client_client_proto_enumTypes[1]
+}
+
+func (x FlowControl_Kind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use FlowControl_Kind.Descriptor instead.
+func (FlowControl_Kind) EnumDescriptor() ([]byte, []int) {
+	return file_konnectivity_client_proto_client_client_proto_rawDescGZIP(), []int{9, 0}
+}
+
 type Packet struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Type  PacketType             `protobuf:"varint,1,opt,name=type,proto3,enum=PacketType" json:"type,omitempty"`
@@ -108,6 +161,7 @@ type Packet struct {
 	//	*Packet_CloseResponse
 	//	*Packet_CloseDial
 	//	*Packet_Drain
+	//	*Packet_FlowControl
 	Payload       isPacket_Payload `protobuf_oneof:"payload"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -220,6 +274,15 @@ func (x *Packet) GetDrain() *Drain {
 	return nil
 }
 
+func (x *Packet) GetFlowControl() *FlowControl {
+	if x != nil {
+		if x, ok := x.Payload.(*Packet_FlowControl); ok {
+			return x.FlowControl
+		}
+	}
+	return nil
+}
+
 type isPacket_Payload interface {
 	isPacket_Payload()
 }
@@ -252,6 +315,10 @@ type Packet_Drain struct {
 	Drain *Drain `protobuf:"bytes,8,opt,name=drain,proto3,oneof"`
 }
 
+type Packet_FlowControl struct {
+	FlowControl *FlowControl `protobuf:"bytes,9,opt,name=flowControl,proto3,oneof"`
+}
+
 func (*Packet_DialRequest) isPacket_Payload() {}
 
 func (*Packet_DialResponse) isPacket_Payload() {}
@@ -265,6 +332,8 @@ func (*Packet_CloseResponse) isPacket_Payload() {}
 func (*Packet_CloseDial) isPacket_Payload() {}
 
 func (*Packet_Drain) isPacket_Payload() {}
+
+func (*Packet_FlowControl) isPacket_Payload() {}
 
 type DialRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -395,7 +464,9 @@ func (x *DialResponse) GetRandom() int64 {
 type CloseRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// connectID of the stream to close
-	ConnectID     int64 `protobuf:"varint,1,opt,name=connectID,proto3" json:"connectID,omitempty"`
+	ConnectID     int64   `protobuf:"varint,1,opt,name=connectID,proto3" json:"connectID,omitempty"`
+	Abort         bool    `protobuf:"varint,2,opt,name=abort,proto3" json:"abort,omitempty"`
+	FinalOffset   *uint64 `protobuf:"varint,3,opt,name=finalOffset,proto3,oneof" json:"finalOffset,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -437,12 +508,28 @@ func (x *CloseRequest) GetConnectID() int64 {
 	return 0
 }
 
+func (x *CloseRequest) GetAbort() bool {
+	if x != nil {
+		return x.Abort
+	}
+	return false
+}
+
+func (x *CloseRequest) GetFinalOffset() uint64 {
+	if x != nil && x.FinalOffset != nil {
+		return *x.FinalOffset
+	}
+	return 0
+}
+
 type CloseResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// error message
 	Error string `protobuf:"bytes,1,opt,name=error,proto3" json:"error,omitempty"`
 	// connectID indicates the identifier of the connection
-	ConnectID     int64 `protobuf:"varint,2,opt,name=connectID,proto3" json:"connectID,omitempty"`
+	ConnectID     int64   `protobuf:"varint,2,opt,name=connectID,proto3" json:"connectID,omitempty"`
+	Abort         bool    `protobuf:"varint,3,opt,name=abort,proto3" json:"abort,omitempty"`
+	FinalOffset   *uint64 `protobuf:"varint,4,opt,name=finalOffset,proto3,oneof" json:"finalOffset,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -487,6 +574,20 @@ func (x *CloseResponse) GetError() string {
 func (x *CloseResponse) GetConnectID() int64 {
 	if x != nil {
 		return x.ConnectID
+	}
+	return 0
+}
+
+func (x *CloseResponse) GetAbort() bool {
+	if x != nil {
+		return x.Abort
+	}
+	return false
+}
+
+func (x *CloseResponse) GetFinalOffset() uint64 {
+	if x != nil && x.FinalOffset != nil {
+		return *x.FinalOffset
 	}
 	return 0
 }
@@ -579,7 +680,11 @@ type Data struct {
 	// error message if error happens
 	Error string `protobuf:"bytes,2,opt,name=error,proto3" json:"error,omitempty"`
 	// stream data
-	Data          []byte `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
+	Data     []byte `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
+	Sequence uint64 `protobuf:"varint,4,opt,name=sequence,proto3" json:"sequence,omitempty"`
+	Offset   uint64 `protobuf:"varint,5,opt,name=offset,proto3" json:"offset,omitempty"`
+	// Slots borrowed beyond the private window on ConnectData.
+	SharedSlots   uint32 `protobuf:"varint,6,opt,name=sharedSlots,proto3" json:"sharedSlots,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -635,11 +740,203 @@ func (x *Data) GetData() []byte {
 	return nil
 }
 
+func (x *Data) GetSequence() uint64 {
+	if x != nil {
+		return x.Sequence
+	}
+	return 0
+}
+
+func (x *Data) GetOffset() uint64 {
+	if x != nil {
+		return x.Offset
+	}
+	return 0
+}
+
+func (x *Data) GetSharedSlots() uint32 {
+	if x != nil {
+		return x.SharedSlots
+	}
+	return 0
+}
+
+type Delivery struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	ConnectID      int64                  `protobuf:"varint,1,opt,name=connectID,proto3" json:"connectID,omitempty"`
+	DeliveredSlots uint64                 `protobuf:"varint,2,opt,name=deliveredSlots,proto3" json:"deliveredSlots,omitempty"`
+	Demoted        bool                   `protobuf:"varint,3,opt,name=demoted,proto3" json:"demoted,omitempty"`
+	// A shrinking downstream socket queue shows progress but returns no slots.
+	DrainSequence uint64 `protobuf:"varint,4,opt,name=drainSequence,proto3" json:"drainSequence,omitempty"`
+	// Maximum outstanding slots for this flow. Shared slots still require a tunnel grant.
+	WindowSlots   uint64 `protobuf:"varint,5,opt,name=windowSlots,proto3" json:"windowSlots,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Delivery) Reset() {
+	*x = Delivery{}
+	mi := &file_konnectivity_client_proto_client_client_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Delivery) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Delivery) ProtoMessage() {}
+
+func (x *Delivery) ProtoReflect() protoreflect.Message {
+	mi := &file_konnectivity_client_proto_client_client_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Delivery.ProtoReflect.Descriptor instead.
+func (*Delivery) Descriptor() ([]byte, []int) {
+	return file_konnectivity_client_proto_client_client_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *Delivery) GetConnectID() int64 {
+	if x != nil {
+		return x.ConnectID
+	}
+	return 0
+}
+
+func (x *Delivery) GetDeliveredSlots() uint64 {
+	if x != nil {
+		return x.DeliveredSlots
+	}
+	return 0
+}
+
+func (x *Delivery) GetDemoted() bool {
+	if x != nil {
+		return x.Demoted
+	}
+	return false
+}
+
+func (x *Delivery) GetDrainSequence() uint64 {
+	if x != nil {
+		return x.DrainSequence
+	}
+	return 0
+}
+
+func (x *Delivery) GetWindowSlots() uint64 {
+	if x != nil {
+		return x.WindowSlots
+	}
+	return 0
+}
+
+type FlowControl struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Kind          FlowControl_Kind       `protobuf:"varint,1,opt,name=kind,proto3,enum=FlowControl_Kind" json:"kind,omitempty"`
+	ConnectID     int64                  `protobuf:"varint,2,opt,name=connectID,proto3" json:"connectID,omitempty"`
+	GrantTotal    uint64                 `protobuf:"varint,3,opt,name=grantTotal,proto3" json:"grantTotal,omitempty"`
+	Deliveries    []*Delivery            `protobuf:"bytes,4,rep,name=deliveries,proto3" json:"deliveries,omitempty"`
+	ReturnedTotal uint64                 `protobuf:"varint,5,opt,name=returnedTotal,proto3" json:"returnedTotal,omitempty"`
+	// Sender's timestamp, echoed by the peer without interpreting its clock.
+	SentAtUnixNano     uint64 `protobuf:"varint,6,opt,name=sentAtUnixNano,proto3" json:"sentAtUnixNano,omitempty"`
+	EchoSentAtUnixNano uint64 `protobuf:"varint,7,opt,name=echoSentAtUnixNano,proto3" json:"echoSentAtUnixNano,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *FlowControl) Reset() {
+	*x = FlowControl{}
+	mi := &file_konnectivity_client_proto_client_client_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FlowControl) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FlowControl) ProtoMessage() {}
+
+func (x *FlowControl) ProtoReflect() protoreflect.Message {
+	mi := &file_konnectivity_client_proto_client_client_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FlowControl.ProtoReflect.Descriptor instead.
+func (*FlowControl) Descriptor() ([]byte, []int) {
+	return file_konnectivity_client_proto_client_client_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *FlowControl) GetKind() FlowControl_Kind {
+	if x != nil {
+		return x.Kind
+	}
+	return FlowControl_INVALID
+}
+
+func (x *FlowControl) GetConnectID() int64 {
+	if x != nil {
+		return x.ConnectID
+	}
+	return 0
+}
+
+func (x *FlowControl) GetGrantTotal() uint64 {
+	if x != nil {
+		return x.GrantTotal
+	}
+	return 0
+}
+
+func (x *FlowControl) GetDeliveries() []*Delivery {
+	if x != nil {
+		return x.Deliveries
+	}
+	return nil
+}
+
+func (x *FlowControl) GetReturnedTotal() uint64 {
+	if x != nil {
+		return x.ReturnedTotal
+	}
+	return 0
+}
+
+func (x *FlowControl) GetSentAtUnixNano() uint64 {
+	if x != nil {
+		return x.SentAtUnixNano
+	}
+	return 0
+}
+
+func (x *FlowControl) GetEchoSentAtUnixNano() uint64 {
+	if x != nil {
+		return x.EchoSentAtUnixNano
+	}
+	return 0
+}
+
 var File_konnectivity_client_proto_client_client_proto protoreflect.FileDescriptor
 
 const file_konnectivity_client_proto_client_client_proto_rawDesc = "" +
 	"\n" +
-	"-konnectivity-client/proto/client/client.proto\"\xf1\x02\n" +
+	"-konnectivity-client/proto/client/client.proto\"\xa3\x03\n" +
 	"\x06Packet\x12\x1f\n" +
 	"\x04type\x18\x01 \x01(\x0e2\v.PacketTypeR\x04type\x120\n" +
 	"\vdialRequest\x18\x02 \x01(\v2\f.DialRequestH\x00R\vdialRequest\x123\n" +
@@ -649,7 +946,8 @@ const file_konnectivity_client_proto_client_client_proto_rawDesc = "" +
 	"\rcloseResponse\x18\x06 \x01(\v2\x0e.CloseResponseH\x00R\rcloseResponse\x12*\n" +
 	"\tcloseDial\x18\a \x01(\v2\n" +
 	".CloseDialH\x00R\tcloseDial\x12\x1e\n" +
-	"\x05drain\x18\b \x01(\v2\x06.DrainH\x00R\x05drainB\t\n" +
+	"\x05drain\x18\b \x01(\v2\x06.DrainH\x00R\x05drain\x120\n" +
+	"\vflowControl\x18\t \x01(\v2\f.FlowControlH\x00R\vflowControlB\t\n" +
 	"\apayload\"[\n" +
 	"\vDialRequest\x12\x1a\n" +
 	"\bprotocol\x18\x01 \x01(\tR\bprotocol\x12\x18\n" +
@@ -658,19 +956,50 @@ const file_konnectivity_client_proto_client_client_proto_rawDesc = "" +
 	"\fDialResponse\x12\x14\n" +
 	"\x05error\x18\x01 \x01(\tR\x05error\x12\x1c\n" +
 	"\tconnectID\x18\x02 \x01(\x03R\tconnectID\x12\x16\n" +
-	"\x06random\x18\x03 \x01(\x03R\x06random\",\n" +
+	"\x06random\x18\x03 \x01(\x03R\x06random\"y\n" +
 	"\fCloseRequest\x12\x1c\n" +
-	"\tconnectID\x18\x01 \x01(\x03R\tconnectID\"C\n" +
+	"\tconnectID\x18\x01 \x01(\x03R\tconnectID\x12\x14\n" +
+	"\x05abort\x18\x02 \x01(\bR\x05abort\x12%\n" +
+	"\vfinalOffset\x18\x03 \x01(\x04H\x00R\vfinalOffset\x88\x01\x01B\x0e\n" +
+	"\f_finalOffset\"\x90\x01\n" +
 	"\rCloseResponse\x12\x14\n" +
 	"\x05error\x18\x01 \x01(\tR\x05error\x12\x1c\n" +
-	"\tconnectID\x18\x02 \x01(\x03R\tconnectID\"#\n" +
+	"\tconnectID\x18\x02 \x01(\x03R\tconnectID\x12\x14\n" +
+	"\x05abort\x18\x03 \x01(\bR\x05abort\x12%\n" +
+	"\vfinalOffset\x18\x04 \x01(\x04H\x00R\vfinalOffset\x88\x01\x01B\x0e\n" +
+	"\f_finalOffset\"#\n" +
 	"\tCloseDial\x12\x16\n" +
 	"\x06random\x18\x01 \x01(\x03R\x06random\"\a\n" +
-	"\x05Drain\"N\n" +
+	"\x05Drain\"\xa4\x01\n" +
 	"\x04Data\x12\x1c\n" +
 	"\tconnectID\x18\x01 \x01(\x03R\tconnectID\x12\x14\n" +
 	"\x05error\x18\x02 \x01(\tR\x05error\x12\x12\n" +
-	"\x04data\x18\x03 \x01(\fR\x04data*i\n" +
+	"\x04data\x18\x03 \x01(\fR\x04data\x12\x1a\n" +
+	"\bsequence\x18\x04 \x01(\x04R\bsequence\x12\x16\n" +
+	"\x06offset\x18\x05 \x01(\x04R\x06offset\x12 \n" +
+	"\vsharedSlots\x18\x06 \x01(\rR\vsharedSlots\"\xb2\x01\n" +
+	"\bDelivery\x12\x1c\n" +
+	"\tconnectID\x18\x01 \x01(\x03R\tconnectID\x12&\n" +
+	"\x0edeliveredSlots\x18\x02 \x01(\x04R\x0edeliveredSlots\x12\x18\n" +
+	"\ademoted\x18\x03 \x01(\bR\ademoted\x12$\n" +
+	"\rdrainSequence\x18\x04 \x01(\x04R\rdrainSequence\x12 \n" +
+	"\vwindowSlots\x18\x05 \x01(\x04R\vwindowSlots\"\xcc\x02\n" +
+	"\vFlowControl\x12%\n" +
+	"\x04kind\x18\x01 \x01(\x0e2\x11.FlowControl.KindR\x04kind\x12\x1c\n" +
+	"\tconnectID\x18\x02 \x01(\x03R\tconnectID\x12\x1e\n" +
+	"\n" +
+	"grantTotal\x18\x03 \x01(\x04R\n" +
+	"grantTotal\x12)\n" +
+	"\n" +
+	"deliveries\x18\x04 \x03(\v2\t.DeliveryR\n" +
+	"deliveries\x12$\n" +
+	"\rreturnedTotal\x18\x05 \x01(\x04R\rreturnedTotal\x12&\n" +
+	"\x0esentAtUnixNano\x18\x06 \x01(\x04R\x0esentAtUnixNano\x12.\n" +
+	"\x12echoSentAtUnixNano\x18\a \x01(\x04R\x12echoSentAtUnixNano\"/\n" +
+	"\x04Kind\x12\v\n" +
+	"\aINVALID\x10\x00\x12\t\n" +
+	"\x05READY\x10\x01\x12\x0f\n" +
+	"\vDUAL_CREDIT\x10\x02*{\n" +
 	"\n" +
 	"PacketType\x12\f\n" +
 	"\bDIAL_REQ\x10\x00\x12\f\n" +
@@ -679,7 +1008,8 @@ const file_konnectivity_client_proto_client_client_proto_rawDesc = "" +
 	"\tCLOSE_RSP\x10\x03\x12\b\n" +
 	"\x04DATA\x10\x04\x12\f\n" +
 	"\bDIAL_CLS\x10\x05\x12\t\n" +
-	"\x05DRAIN\x10\x062/\n" +
+	"\x05DRAIN\x10\x06\x12\x10\n" +
+	"\fFLOW_CONTROL\x10\a2/\n" +
 	"\fProxyService\x12\x1f\n" +
 	"\x05Proxy\x12\a.Packet\x1a\a.Packet\"\x00(\x010\x01BFZDsigs.k8s.io/apiserver-network-proxy/konnectivity-client/proto/clientb\x06proto3"
 
@@ -695,35 +1025,41 @@ func file_konnectivity_client_proto_client_client_proto_rawDescGZIP() []byte {
 	return file_konnectivity_client_proto_client_client_proto_rawDescData
 }
 
-var file_konnectivity_client_proto_client_client_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_konnectivity_client_proto_client_client_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
+var file_konnectivity_client_proto_client_client_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_konnectivity_client_proto_client_client_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
 var file_konnectivity_client_proto_client_client_proto_goTypes = []any{
 	(PacketType)(0),       // 0: PacketType
-	(*Packet)(nil),        // 1: Packet
-	(*DialRequest)(nil),   // 2: DialRequest
-	(*DialResponse)(nil),  // 3: DialResponse
-	(*CloseRequest)(nil),  // 4: CloseRequest
-	(*CloseResponse)(nil), // 5: CloseResponse
-	(*CloseDial)(nil),     // 6: CloseDial
-	(*Drain)(nil),         // 7: Drain
-	(*Data)(nil),          // 8: Data
+	(FlowControl_Kind)(0), // 1: FlowControl.Kind
+	(*Packet)(nil),        // 2: Packet
+	(*DialRequest)(nil),   // 3: DialRequest
+	(*DialResponse)(nil),  // 4: DialResponse
+	(*CloseRequest)(nil),  // 5: CloseRequest
+	(*CloseResponse)(nil), // 6: CloseResponse
+	(*CloseDial)(nil),     // 7: CloseDial
+	(*Drain)(nil),         // 8: Drain
+	(*Data)(nil),          // 9: Data
+	(*Delivery)(nil),      // 10: Delivery
+	(*FlowControl)(nil),   // 11: FlowControl
 }
 var file_konnectivity_client_proto_client_client_proto_depIdxs = []int32{
-	0, // 0: Packet.type:type_name -> PacketType
-	2, // 1: Packet.dialRequest:type_name -> DialRequest
-	3, // 2: Packet.dialResponse:type_name -> DialResponse
-	8, // 3: Packet.data:type_name -> Data
-	4, // 4: Packet.closeRequest:type_name -> CloseRequest
-	5, // 5: Packet.closeResponse:type_name -> CloseResponse
-	6, // 6: Packet.closeDial:type_name -> CloseDial
-	7, // 7: Packet.drain:type_name -> Drain
-	1, // 8: ProxyService.Proxy:input_type -> Packet
-	1, // 9: ProxyService.Proxy:output_type -> Packet
-	9, // [9:10] is the sub-list for method output_type
-	8, // [8:9] is the sub-list for method input_type
-	8, // [8:8] is the sub-list for extension type_name
-	8, // [8:8] is the sub-list for extension extendee
-	0, // [0:8] is the sub-list for field type_name
+	0,  // 0: Packet.type:type_name -> PacketType
+	3,  // 1: Packet.dialRequest:type_name -> DialRequest
+	4,  // 2: Packet.dialResponse:type_name -> DialResponse
+	9,  // 3: Packet.data:type_name -> Data
+	5,  // 4: Packet.closeRequest:type_name -> CloseRequest
+	6,  // 5: Packet.closeResponse:type_name -> CloseResponse
+	7,  // 6: Packet.closeDial:type_name -> CloseDial
+	8,  // 7: Packet.drain:type_name -> Drain
+	11, // 8: Packet.flowControl:type_name -> FlowControl
+	1,  // 9: FlowControl.kind:type_name -> FlowControl.Kind
+	10, // 10: FlowControl.deliveries:type_name -> Delivery
+	2,  // 11: ProxyService.Proxy:input_type -> Packet
+	2,  // 12: ProxyService.Proxy:output_type -> Packet
+	12, // [12:13] is the sub-list for method output_type
+	11, // [11:12] is the sub-list for method input_type
+	11, // [11:11] is the sub-list for extension type_name
+	11, // [11:11] is the sub-list for extension extendee
+	0,  // [0:11] is the sub-list for field type_name
 }
 
 func init() { file_konnectivity_client_proto_client_client_proto_init() }
@@ -739,14 +1075,17 @@ func file_konnectivity_client_proto_client_client_proto_init() {
 		(*Packet_CloseResponse)(nil),
 		(*Packet_CloseDial)(nil),
 		(*Packet_Drain)(nil),
+		(*Packet_FlowControl)(nil),
 	}
+	file_konnectivity_client_proto_client_client_proto_msgTypes[3].OneofWrappers = []any{}
+	file_konnectivity_client_proto_client_client_proto_msgTypes[4].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_konnectivity_client_proto_client_client_proto_rawDesc), len(file_konnectivity_client_proto_client_client_proto_rawDesc)),
-			NumEnums:      1,
-			NumMessages:   8,
+			NumEnums:      2,
+			NumMessages:   10,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
