@@ -504,6 +504,10 @@ func (t *grpcTunnel) serve(tunnelCtx context.Context) {
 		switch pkt.Type {
 		case client.PacketType_DIAL_RSP:
 			resp := pkt.GetDialResponse()
+			if resp == nil {
+        		klog.ErrorS(nil, "Received packet missing payload", "packetType", "DIAL_RSP")
+        		return
+    		}
 			pendingDial, ok := t.pendingDial.get(resp.Random)
 
 			if !ok {
@@ -548,6 +552,10 @@ func (t *grpcTunnel) serve(tunnelCtx context.Context) {
 
 		case client.PacketType_DIAL_CLS:
 			resp := pkt.GetCloseDial()
+			if resp == nil {
+        		klog.ErrorS(nil, "Received packet missing payload", "packetType", "DIAL_CLS")
+        		return
+    		}
 			pendingDial, ok := t.pendingDial.get(resp.Random)
 
 			if !ok {
@@ -574,6 +582,10 @@ func (t *grpcTunnel) serve(tunnelCtx context.Context) {
 
 		case client.PacketType_DATA:
 			resp := pkt.GetData()
+			if resp == nil {
+        		klog.ErrorS(nil, "Received packet missing payload", "packetType", "DATA")
+        		return
+    		}
 			if resp.ConnectID == 0 {
 				klog.ErrorS(nil, "Received packet missing ConnectID", "packetType", "DATA")
 				continue
@@ -599,6 +611,10 @@ func (t *grpcTunnel) serve(tunnelCtx context.Context) {
 
 		case client.PacketType_CLOSE_RSP:
 			resp := pkt.GetCloseResponse()
+			if resp == nil {
+        		klog.ErrorS(nil, "Received packet missing payload", "packetType", "CLOSE_RSP")
+        		return
+    		}
 			conn, ok := t.conns.get(resp.ConnectID)
 
 			if !ok {
